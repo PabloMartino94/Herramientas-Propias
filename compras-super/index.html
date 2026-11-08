@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Compras Super</title>
+  <meta name="description" content="Lista de supermercado que aprende de tus compras.">
+  <meta name="theme-color" content="#1f7a4d">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1>🛒 Compras Super</h1>
+    <label class="store-pick">
+      <span class="sr">Súper</span>
+      <select id="storeSelect" aria-label="Supermercado"></select>
+    </label>
+  </header>
+
+  <main>
+    <!-- LISTA -->
+    <section id="view-lista" class="view active">
+      <form id="addForm" class="add" autocomplete="off">
+        <div class="add-wrap">
+          <input id="addInput" type="text" placeholder="Agregar… (ej: 2 leche)" aria-label="Agregar producto" enterkeyhint="done">
+          <ul id="acList" class="ac" role="listbox" hidden></ul>
+        </div>
+        <button type="submit" class="btn primary">Agregar</button>
+      </form>
+
+      <div id="suggestions"></div>
+
+      <div id="listWrap"></div>
+
+      <div id="listFooter" class="footer-bar" hidden>
+        <div class="total"><span id="totalLabel"></span><small id="totalMissing"></small></div>
+        <div class="actions">
+          <button id="btnCopy" class="btn">Copiar</button>
+          <button id="btnShare" class="btn">Compartir</button>
+          <button id="btnCheckout" class="btn primary">Terminar compra</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PEDIDO -->
+    <section id="view-pedido" class="view">
+      <h2>Registrar un pedido</h2>
+      <p class="hint">Pegá el detalle del mail de confirmación o del resumen del carrito. Cuantos más pedidos cargues, mejor predice qué te falta y cuándo.</p>
+      <div class="row">
+        <label>Fecha <input id="orderDate" type="date"></label>
+        <label>Súper <select id="orderStore"></select></label>
+      </div>
+      <textarea id="orderText" rows="9" placeholder="2 x Leche entera 1L   $ 2.400,00&#10;Yerba 1kg  $ 5.890&#10;Banana x 3   1.500,00"></textarea>
+      <button id="btnParse" class="btn primary">Analizar</button>
+      <div id="orderPreview"></div>
+    </section>
+
+    <!-- PRODUCTOS -->
+    <section id="view-productos" class="view">
+      <h2>Lo que aprendí</h2>
+      <input id="prodFilter" type="search" placeholder="Buscar producto…" aria-label="Buscar producto">
+      <div id="prodStats" class="hint"></div>
+      <div id="prodList"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section id="view-ajustes" class="view">
+      <h2>Supermercados</h2>
+      <p class="hint">La URL de búsqueda usa <code>{q}</code> como lugar del producto. Así el botón 🔍 te lleva directo a buscarlo en la web del súper.</p>
+      <div id="storesEdit"></div>
+      <button id="btnAddStore" class="btn">+ Agregar súper</button>
+
+      <h2>Sugerencias</h2>
+      <label class="slider">Sugerir cuando pasó el
+        <output id="thrOut"></output> del intervalo habitual
+        <input id="thr" type="range" min="0.6" max="1.2" step="0.05">
+      </label>
+
+      <h2>Datos</h2>
+      <p class="hint">Todo se guarda en este dispositivo. Exportá un respaldo de vez en cuando o para pasarlo a otro teléfono.</p>
+      <div class="actions wrap">
+        <button id="btnExport" class="btn">Exportar respaldo</button>
+        <label class="btn">Importar respaldo<input id="importFile" type="file" accept="application/json" hidden></label>
+        <button id="btnDemo" class="btn">Cargar datos de ejemplo</button>
+        <button id="btnReset" class="btn danger">Borrar todo</button>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" aria-label="Secciones">
+    <button data-view="lista" class="active">📝<span>Lista</span></button>
+    <button data-view="pedido">📥<span>Pedido</span></button>
+    <button data-view="productos">📊<span>Productos</span></button>
+    <button data-view="ajustes">⚙️<span>Ajustes</span></button>
+  </nav>
+
+  <dialog id="itemDialog">
+    <form method="dialog" id="itemForm">
+      <h3>Editar producto</h3>
+      <label>Nombre <input id="dlgName" type="text" required></label>
+      <label>Categoría <select id="dlgCat"></select></label>
+      <label>Unir con otro (mismo producto con otro nombre)
+        <select id="dlgMerge"><option value="">— no unir —</option></select>
+      </label>
+      <div id="dlgInfo" class="hint"></div>
+      <div class="actions">
+        <button value="delete" class="btn danger" id="dlgDelete">Eliminar</button>
+        <span class="grow"></span>
+        <button value="cancel" class="btn" formnovalidate>Cancelar</button>
+        <button value="save" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

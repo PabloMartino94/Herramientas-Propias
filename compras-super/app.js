@@ -1,0 +1,493 @@
+/* Interfaz de Compras Super. La lógica de aprendizaje vive en engine.js */
+(function () {
+  'use strict';
+  const E = window.Engine;
+  const KEY = 'compras-super:v1';
+  const $ = (s, el = document) => el.querySelector(s);
+
+  let state = load();
+  let acIndex = -1;
+  let orderDraft = [];
+
+  // ---------- persistencia ----------
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      return E.migrate(raw ? JSON.parse(raw) : null);
+    } catch (e) {
+      console.warn('No se pudo leer el estado', e);
+      return E.createState();
+    }
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { toast('⚠️ No se pudo guardar (almacenamiento lleno o bloqueado)'); }
+  }
+  function commit() { save(); render(); }
+
+  // ---------- helpers ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = (n) => n == null ? '' : new Intl.NumberFormat('es-AR', { style: 'currency', currency: state.settings.currency || 'ARS', maximumFractionDigits: n < 100 ? 2 : 0 }).format(n);
+  const storeById = (id) => state.stores.find((s) => s.id === id);
+  const storeName = (id) => (storeById(id) || {}).name || id || '—';
+  const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+  function daysText(n) { return n === 1 ? '1 día' : `${n} días`; }
+
+  // ---------- render general ----------
+  function render() {
+    renderStores();
+    renderSuggestions();
+    renderList();
+    renderProducts();
+    renderSettings();
+  }
+
+  function renderStores() {
+    const opts = state.stores.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    const sel = $('#storeSelect');
+    sel.innerHTML = opts;
+    sel.value = state.currentStore;
+    const os = $('#orderStore');
+    const prev = os.value;
+    os.innerHTML = opts;
+    os.value = prev && storeById(prev) ? prev : state.currentStore;
+  }
+
+  // ---------- sugerencias ----------
+  function renderSuggestions() {
+    const preds = E.predictions(state).slice(0, 10);
+    const combos = E.comboSuggestions(state, 4);
+    let html = '';
+    if (preds.length) {
+      html += `<div class="card"><h4>Te puede estar faltando <button class="btn small" data-act="add-all">Agregar todo</button></h4>`;
+      for (const p of preds) {
+        const late = p.daysSince > p.interval ? ' · <b>atrasado</b>' : '';
+        html += `<div class="sugg">
+          <span class="name">${esc(p.item.name)}${p.qty !== 1 ? ` <small>×${p.qty}</small>` : ''}
+            <span class="why">Lo comprás cada ~${daysText(p.interval)} · hace ${daysText(p.daysSince)}${late}</span></span>
+          <button class="btn small primary" data-act="add-pred" data-id="${p.item.id}">+</button>
+          <button class="btn small ghost" data-act="dismiss" data-id="${p.item.id}" title="No lo necesito ahora">No ahora</button>
+        </div>`;
+      }
+      html += '</div>';
+    }
+    if (combos.length) {
+      html += `<div class="card"><h4>Solés llevar también</h4>`;
+      for (const c of combos) {
+        html += `<div class="sugg">
+          <span class="name">${esc(c.item.name)}<span class="why">con ${esc(c.with.name)} (${Math.round(Math.min(c.support, 1) * 100)}% de las veces)</span></span>
+          <button class="btn small primary" data-act="add-combo" data-id="${c.item.id}">+</button>
+        </div>`;
+      }
+      html += '</div>';
+    }
+    $('#suggestions').innerHTML = html;
+  }
+
+  // ---------- lista ----------
+  function renderList() {
+    const wrap = $('#listWrap');
+    if (!state.list.length) {
+      const hasHistory = Object.keys(state.items).length > 0;
+      wrap.innerHTML = `<div class="empty">${hasHistory
+        ? 'La lista está vacía. Agregá productos o tomá las sugerencias de arriba.'
+        : 'Empezá agregando lo que necesitás, o cargá un pedido anterior en <b>📥 Pedido</b> para que aprenda tus hábitos.'}</div>`;
+      $('#listFooter').hidden = true;
+      return;
+    }
+    const store = storeById(state.currentStore);
+    let html = '';
+    for (const [cat, entries] of E.groupList(state)) {
+      html += `<div class="cat-title">${esc(cat)}</div>`;
+      for (const l of entries) {
+        const it = state.items[l.itemId];
+        const info = E.priceInfo(state, it);
+        const est = E.estimatePrice(state, it, state.currentStore);
+        let sub = '';
+        if (info && info.cheapest && info.cheapest.store !== state.currentStore && est && info.cheapest.price < est * 0.95) {
+          sub = `<small>Más barato en ${esc(storeName(info.cheapest.store))}: ${money(info.cheapest.price)}</small>`;
+        } else if (info && info.change > 0.1) {
+          sub = `<small>⚠️ subió ${Math.round(info.change * 100)}% la última vez</small>`;
+        }
+        const url = E.searchUrl(store, it);
+        html += `<div class="item ${l.checked ? 'checked' : ''}" data-id="${it.id}">
+          <input type="checkbox" data-act="check" ${l.checked ? 'checked' : ''} aria-label="Comprado">
+          <div class="iname" data-act="edit">${esc(it.name)}${sub}</div>
+          <div class="ctrls">
+            <div class="qty"><button data-act="dec" aria-label="Menos">−</button><span>${fmtQty(l.qty)}</span><button data-act="inc" aria-label="Más">+</button></div>
+            <input class="price" type="number" inputmode="decimal" min="0" step="any" data-act="price"
+              placeholder="${est != null ? esc(Math.round(est)) : '$'}" value="${l.price != null ? esc(l.price) : ''}" aria-label="Precio unitario">
+            ${url ? `<a class="icon-link" href="${esc(url)}" target="_blank" rel="noopener" title="Buscar en ${esc(store.name)}">🔍</a>` : ''}
+            <button class="btn ghost small" data-act="remove" aria-label="Quitar">✕</button>
+          </div>
+        </div>`;
+      }
+    }
+    wrap.innerHTML = html;
+    const { total, missing } = E.estimateTotal(state, state.currentStore);
+    const checked = state.list.filter((l) => l.checked).length;
+    $('#totalLabel').textContent = `${state.list.length} productos · ~${money(total)}`;
+    $('#totalMissing').textContent = [checked ? `${checked} tildados` : '', missing ? `${missing} sin precio conocido` : ''].filter(Boolean).join(' · ');
+    $('#listFooter').hidden = false;
+  }
+  function fmtQty(q) { return Number.isInteger(q) ? q : (+q).toFixed(2).replace(/\.?0+$/, ''); }
+
+  // ---------- productos ----------
+  function renderProducts() {
+    const f = E.normalize($('#prodFilter').value);
+    const items = Object.values(state.items)
+      .filter((it) => !f || it.key.includes(f) || it.aliases.some((a) => a.includes(f)))
+      .sort((a, b) => b.purchases.length - a.purchases.length || a.name.localeCompare(b.name));
+    $('#prodStats').textContent = `${Object.keys(state.items).length} productos · ${state.trips.length} compras registradas`;
+    if (!items.length) {
+      $('#prodList').innerHTML = '<div class="empty">Todavía no hay productos. Registrá compras para que aparezcan acá.</div>';
+      return;
+    }
+    $('#prodList').innerHTML = items.map((it) => {
+      const st = E.intervalStats(it);
+      const info = E.priceInfo(state, it);
+      const meta = [
+        esc(it.category),
+        `${it.purchases.length} ${it.purchases.length === 1 ? 'compra' : 'compras'}`,
+        st ? `cada ~${daysText(Math.round(st.interval))} (confianza ${Math.round(st.confidence * 100)}%)` : 'frecuencia: falta historial',
+        info ? `último ${money(info.last.price)}` : '',
+        info && info.cheapest && Object.keys(info.byStore).length > 1 ? `más barato: ${esc(storeName(info.cheapest.store))} ${money(info.cheapest.price)}` : '',
+        it.dismissals ? `descartada ${it.dismissals}×` : '',
+      ].filter(Boolean).map((m) => `<span>${m}</span>`).join('');
+      const badge = info && Math.abs(info.change) > 0.05
+        ? `<span class="badge ${info.change > 0 ? 'up' : ''}">${info.change > 0 ? '▲' : '▼'} ${Math.abs(Math.round(info.change * 100))}%</span>` : '';
+      return `<div class="card prod" data-id="${it.id}">
+        <b class="iname" data-act="edit">${esc(it.name)}</b>
+        <div class="actions">${badge}<button class="btn small" data-act="add-prod">+ Lista</button></div>
+        <div class="meta">${meta}</div>
+      </div>`;
+    }).join('');
+  }
+
+  // ---------- ajustes ----------
+  function renderSettings() {
+    const thr = state.settings.suggestThreshold;
+    $('#thr').value = thr;
+    $('#thrOut').textContent = Math.round(thr * 100) + '%';
+    if (document.activeElement && $('#storesEdit').contains(document.activeElement)) return; // no pisar lo que se está editando
+    $('#storesEdit').innerHTML = state.stores.map((s, i) => `<div class="store-row" data-i="${i}">
+      <input data-f="name" value="${esc(s.name)}" aria-label="Nombre">
+      <input class="url" data-f="searchUrl" value="${esc(s.searchUrl)}" placeholder="https://…{q}…" aria-label="URL de búsqueda">
+      <button class="btn small danger" data-act="del-store" aria-label="Eliminar">✕</button>
+    </div>`).join('');
+  }
+
+  // ---------- autocompletado ----------
+  function updateAC() {
+    const q = $('#addInput').value;
+    const parsed = parseInput(q);
+    const res = parsed ? E.completions(state, parsed.name) : [];
+    const ul = $('#acList');
+    acIndex = -1;
+    if (!res.length) { ul.hidden = true; ul.innerHTML = ''; return; }
+    ul.innerHTML = res.map((it, i) => `<li role="option" data-i="${i}" data-name="${esc(it.name)}">${esc(it.name)}<small>${esc(it.category)}</small></li>`).join('');
+    ul.hidden = false;
+  }
+  function parseInput(v) {
+    if (!v.trim()) return null;
+    const r = E.parseReceipt(v)[0];
+    return r ? { name: r.name, qty: r.qty !== 1 ? r.qty : null } : { name: v.trim(), qty: null };
+  }
+  function addFromInput(nameOverride) {
+    const parsed = parseInput($('#addInput').value);
+    if (!parsed && !nameOverride) return;
+    const name = nameOverride || parsed.name;
+    E.addToList(state, name, { qty: parsed && parsed.qty });
+    $('#addInput').value = '';
+    $('#acList').hidden = true;
+    commit();
+    $('#addInput').focus();
+  }
+
+  // ---------- pedido ----------
+  function renderOrderPreview() {
+    const el = $('#orderPreview');
+    if (!orderDraft.length) { el.innerHTML = ''; return; }
+    const rows = orderDraft.map((r, i) => {
+      const known = E.findItem(state, r.name);
+      return `<div class="preview-row" data-i="${i}">
+        <input type="checkbox" data-f="on" ${r.on ? 'checked' : ''} aria-label="Incluir">
+        <input type="text" data-f="name" value="${esc(r.name)}" title="${known ? 'Ya conocido' : 'Producto nuevo'}" aria-label="Nombre"
+          style="${known ? '' : 'border-color: var(--accent)'}">
+        <input type="number" data-f="qty" value="${esc(r.qty)}" min="0" step="any" aria-label="Cantidad">
+        <input type="number" data-f="price" value="${r.price ?? ''}" min="0" step="any" placeholder="$ unit." aria-label="Precio unitario">
+      </div>`;
+    }).join('');
+    const nuevos = orderDraft.filter((r) => !E.findItem(state, r.name)).length;
+    el.innerHTML = `<div class="card"><h4>${orderDraft.length} productos detectados <small class="hint">${nuevos} nuevos (borde verde)</small></h4>
+      <div class="preview-row hint"><span></span><span>Producto</span><span>Cant.</span><span>$ unitario</span></div>
+      ${rows}
+      <div class="actions" style="margin-top:.6rem"><span class="grow"></span>
+        <button class="btn" data-act="order-cancel">Cancelar</button>
+        <button class="btn primary" data-act="order-save">Registrar compra</button></div></div>`;
+  }
+
+  // ---------- diálogo de producto ----------
+  let editingId = null;
+  function openEdit(id) {
+    const it = state.items[id];
+    if (!it) return;
+    editingId = id;
+    $('#dlgName').value = it.name;
+    $('#dlgCat').innerHTML = E.CATEGORIES.map((c) => `<option ${c === it.category ? 'selected' : ''}>${esc(c)}</option>`).join('');
+    $('#dlgMerge').innerHTML = '<option value="">— no unir —</option>' + Object.values(state.items)
+      .filter((o) => o.id !== id).sort((a, b) => a.name.localeCompare(b.name))
+      .map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join('');
+    const last = it.purchases.slice(-5).reverse().map((p) =>
+      `${new Date(p.t).toLocaleDateString('es-AR')} · ${fmtQty(p.qty)} u${p.price ? ' · ' + money(p.price) : ''} · ${esc(storeName(p.store))}`).join('<br>');
+    $('#dlgInfo').innerHTML = last ? `<b>Últimas compras</b><br>${last}` : 'Sin compras registradas todavía.';
+    $('#itemDialog').showModal();
+  }
+  $('#itemDialog').addEventListener('close', () => {
+    const v = $('#itemDialog').returnValue;
+    const it = state.items[editingId];
+    if (!it) return;
+    if (v === 'save') {
+      E.renameItem(state, it.id, $('#dlgName').value);
+      if ($('#dlgCat').value !== it.category) E.setCategory(state, it.id, $('#dlgCat').value);
+      const mergeInto = $('#dlgMerge').value;
+      if (mergeInto) { E.mergeItems(state, mergeInto, it.id); toast('Productos unidos'); }
+      commit();
+    } else if (v === 'delete') {
+      if (confirm(`¿Eliminar "${it.name}" y su historial?`)) { E.deleteItem(state, it.id); commit(); }
+    }
+    editingId = null;
+  });
+
+  // ---------- eventos ----------
+  $('#addForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const sel = acIndex >= 0 ? $('#acList').children[acIndex] : null;
+    addFromInput(sel ? sel.dataset.name : null);
+  });
+  $('#addInput').addEventListener('input', updateAC);
+  $('#addInput').addEventListener('keydown', (e) => {
+    const lis = $('#acList').children;
+    if (!lis.length || $('#acList').hidden) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      acIndex = (acIndex + (e.key === 'ArrowDown' ? 1 : -1) + lis.length) % lis.length;
+      [...lis].forEach((li, i) => li.classList.toggle('sel', i === acIndex));
+    } else if (e.key === 'Escape') { $('#acList').hidden = true; }
+  });
+  $('#addInput').addEventListener('blur', () => setTimeout(() => { $('#acList').hidden = true; }, 150));
+  $('#acList').addEventListener('mousedown', (e) => {
+    const li = e.target.closest('li');
+    if (li) { e.preventDefault(); addFromInput(li.dataset.name); }
+  });
+
+  $('#storeSelect').addEventListener('change', (e) => { state.currentStore = e.target.value; commit(); });
+
+  $('#suggestions').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const id = b.dataset.id;
+    if (b.dataset.act === 'add-pred' || b.dataset.act === 'add-combo') {
+      E.addToList(state, state.items[id].name, { source: b.dataset.act === 'add-pred' ? 'prediccion' : 'combo' });
+    } else if (b.dataset.act === 'dismiss') {
+      E.dismissSuggestion(state, id);
+      toast('Entendido, lo voy a sugerir con menos frecuencia');
+    } else if (b.dataset.act === 'add-all') {
+      for (const p of E.predictions(state).slice(0, 10)) E.addToList(state, p.item.name, { source: 'prediccion' });
+    }
+    commit();
+  });
+
+  $('#listWrap').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    const row = e.target.closest('.item');
+    if (!b || !row) return;
+    const l = state.list.find((x) => x.itemId === row.dataset.id);
+    if (!l) return;
+    const step = l.qty < 1 || !Number.isInteger(l.qty) ? 0.25 : 1;
+    switch (b.dataset.act) {
+      case 'check': l.checked = b.checked; break;
+      case 'inc': l.qty = +(l.qty + step).toFixed(2); break;
+      case 'dec': l.qty = Math.max(step, +(l.qty - step).toFixed(2)); break;
+      case 'remove': E.removeFromList(state, l.itemId); break;
+      case 'edit': openEdit(l.itemId); return;
+      default: return;
+    }
+    commit();
+  });
+  $('#listWrap').addEventListener('change', (e) => {
+    if (e.target.dataset.act !== 'price') return;
+    const row = e.target.closest('.item');
+    const l = state.list.find((x) => x.itemId === row.dataset.id);
+    const v = E.parseNumber(e.target.value);
+    l.price = v > 0 ? v : null;
+    commit();
+  });
+
+  $('#btnCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(E.listAsText(state)); toast('Lista copiada'); }
+    catch { toast('No se pudo copiar'); }
+  });
+  $('#btnShare').addEventListener('click', async () => {
+    const text = E.listAsText(state);
+    if (navigator.share) { try { await navigator.share({ title: 'Lista del súper', text }); } catch { /* cancelado */ } }
+    else window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  });
+  $('#btnCheckout').addEventListener('click', () => {
+    const checked = state.list.filter((l) => l.checked).length;
+    const n = checked || state.list.length;
+    const msg = checked
+      ? `¿Registrar la compra de ${n} productos tildados en ${storeName(state.currentStore)}? Los no tildados quedan en la lista.`
+      : `No tildaste nada: ¿registrar los ${n} productos como comprados en ${storeName(state.currentStore)}?`;
+    if (!confirm(msg)) return;
+    const trip = E.checkout(state);
+    commit();
+    toast(`Compra registrada${trip.total ? ' · ' + money(trip.total) : ''}. ¡Aprendido!`);
+  });
+
+  // Pedido
+  $('#orderDate').value = todayISO();
+  $('#btnParse').addEventListener('click', () => {
+    orderDraft = E.parseReceipt($('#orderText').value).map((r) => ({ ...r, on: true }));
+    if (!orderDraft.length) toast('No encontré productos en el texto');
+    renderOrderPreview();
+  });
+  $('#orderPreview').addEventListener('input', (e) => {
+    const row = e.target.closest('.preview-row');
+    if (!row || row.dataset.i == null) return;
+    const r = orderDraft[+row.dataset.i];
+    const f = e.target.dataset.f;
+    if (f === 'on') r.on = e.target.checked;
+    else if (f === 'name') r.name = e.target.value;
+    else r[f] = E.parseNumber(e.target.value);
+  });
+  $('#orderPreview').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'order-cancel') { orderDraft = []; renderOrderPreview(); return; }
+    if (b.dataset.act === 'order-save') {
+      const rows = orderDraft.filter((r) => r.on && r.name.trim());
+      if (!rows.length) return;
+      const [y, m, d] = $('#orderDate').value.split('-').map(Number);
+      const t = y ? new Date(y, m - 1, d, 12).getTime() : Date.now();
+      const store = $('#orderStore').value;
+      E.recordTrip(state, rows.map((r) => ({ name: r.name.trim(), qty: r.qty, price: r.price })), { t, store, source: 'pedido' });
+      // Lo que estaba en la lista y vino en el pedido, sale de la lista.
+      const ids = new Set(rows.map((r) => (E.findItem(state, r.name) || {}).id));
+      state.list = state.list.filter((l) => !ids.has(l.itemId));
+      orderDraft = [];
+      $('#orderText').value = '';
+      renderOrderPreview();
+      commit();
+      toast(`Pedido registrado: ${rows.length} productos`);
+    }
+  });
+
+  // Productos
+  $('#prodFilter').addEventListener('input', renderProducts);
+  $('#prodList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    const card = e.target.closest('.prod');
+    if (!b || !card) return;
+    if (b.dataset.act === 'edit') openEdit(card.dataset.id);
+    if (b.dataset.act === 'add-prod') { E.addToList(state, state.items[card.dataset.id].name); commit(); toast('Agregado a la lista'); }
+  });
+
+  // Ajustes
+  $('#thr').addEventListener('input', (e) => { state.settings.suggestThreshold = +e.target.value; commit(); });
+  $('#storesEdit').addEventListener('change', (e) => {
+    const row = e.target.closest('.store-row');
+    if (!row) return;
+    state.stores[+row.dataset.i][e.target.dataset.f] = e.target.value.trim();
+    save(); renderStores();
+  });
+  $('#storesEdit').addEventListener('click', (e) => {
+    if (e.target.dataset.act !== 'del-store') return;
+    if (state.stores.length <= 1) return toast('Tiene que quedar al menos un súper');
+    const i = +e.target.closest('.store-row').dataset.i;
+    const [s] = state.stores.splice(i, 1);
+    if (state.currentStore === s.id) state.currentStore = state.stores[0].id;
+    commit();
+  });
+  $('#btnAddStore').addEventListener('click', () => {
+    const name = prompt('Nombre del súper');
+    if (!name) return;
+    const searchUrl = prompt('URL de búsqueda (usá {q} donde va el producto). Tip: buscá algo en la web del súper y copiá la URL reemplazando el término por {q}.', 'https://www.google.com/search?q={q}') || '';
+    state.stores.push({ id: E.normalize(name).replace(/ /g, '-') + '-' + Date.now().toString(36).slice(-3), name, searchUrl });
+    commit();
+  });
+  $('#btnExport').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `compras-super-${todayISO()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('#importFile').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      if (!data.items) throw new Error('formato');
+      if (!confirm('Esto reemplaza todos los datos actuales por los del respaldo. ¿Seguir?')) return;
+      state = E.migrate(data);
+      commit();
+      toast('Respaldo importado');
+    } catch { toast('El archivo no es un respaldo válido'); }
+    e.target.value = '';
+  });
+  $('#btnReset').addEventListener('click', () => {
+    if (!confirm('¿Borrar TODO el historial y la lista? No se puede deshacer (salvo que tengas un respaldo).')) return;
+    state = E.createState();
+    commit();
+  });
+  $('#btnDemo').addEventListener('click', () => {
+    if (Object.keys(state.items).length && !confirm('Se van a sumar compras de ejemplo a tus datos. ¿Seguir?')) return;
+    loadDemo();
+    commit();
+    toast('Datos de ejemplo cargados');
+  });
+
+  function loadDemo() {
+    const now = Date.now();
+    const D = E.DAY;
+    const plan = [
+      ['Leche entera 1L', 7, 2, 1200], ['Pan lactal', 7, 1, 2600], ['Yerba 1kg', 14, 1, 5900],
+      ['Fideos spaghetti', 10, 2, 1400], ['Salsa de tomate', 10, 1, 1300], ['Queso rallado', 20, 1, 2800],
+      ['Detergente', 30, 1, 2400], ['Papel higiénico x4', 15, 1, 3900], ['Banana', 7, 1, 1800],
+      ['Huevos x12', 10, 1, 4200], ['Café molido', 25, 1, 7800],
+    ];
+    const stores = state.stores.map((s) => s.id);
+    for (let day = 84; day >= 2; day--) {
+      const t = now - day * D;
+      const entries = plan
+        .filter(([, every], i) => Math.round(day + i) % every === 0)
+        .map(([name, , qty, price]) => ({ name, qty, price: Math.round(price * (1 + (84 - day) * 0.002) * (0.95 + Math.random() * 0.1)) }));
+      if (entries.length) E.recordTrip(state, entries, { t, store: stores[day % Math.min(3, stores.length)], source: 'demo' });
+    }
+  }
+
+  // Navegación
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + b.dataset.view));
+    window.scrollTo(0, 0);
+  }));
+
+  // Sincroniza si se edita en otra pestaña
+  window.addEventListener('storage', (e) => { if (e.key === KEY) { state = load(); render(); } });
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+
+  render();
+})();
