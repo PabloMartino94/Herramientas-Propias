@@ -135,3 +135,96 @@ test('migrate tolera estado viejo o roto', () => {
   const m = E.migrate({ items: {}, stores: [] });
   assert.ok(m.stores.length > 0);
 });
+
+// ---- formatos reales de mails de supermercado (datos de ejemplo) ----
+
+const VEA_MAIL = `| Hola, Juan |
+| ¡Tu pedido Nº v12345678ABCD-01 ha sido realizado con éxito! |
+| Entrega Tipo de entrega: Envío a domicilio Día elegido: 13/08/2025 Horario elegido: 13:00 hasta las 16:00 |
+| Pago Forma de pago: Tarjeta de Débito Total: $ 20.000,00 |
+| Producto | Precio | Cantidad | Subtotal |
+|---|---|---|---|
+| | Yerba Mate Playadito Suave 1 Kg PLAYADITO | $ 4.500,00 | 1 | $ 4500,00 |
+| | Fideos Terrabusi Coditos X500g TERRABUSI | $ 1.050,00 | 2 | $ 2100,00 |
+| | Carne Molida De Novillo Por Kg CARNICERIA PROPIA | $ 8999 x kg | 1.5kg | $ 13498,50 |
+| Subtotal | $ 20.098,50 |
+| Envio | $ 3.499,00 |
+| OFERTA PLAYADITO | $ -500,00 |
+| Total | $ 20.000,00 |`;
+
+const MODO_MAIL = `ModoMarket
+ARS$ 9.000,00 en un pago
+## Compra #1111222233334-01
+| Productos | ARS$ 9.000,00 |
+Agendado para
+25/11/2025 entre 8:00 y 13:00
+| Coca Cola X 2.25 Lt 2 un. ARS$ 3.700,00 ------------------------------ |
+| Fideos Lucchetti Coditos X 500 Gr 1 un. ARS$ 1.600,00 ------------------------------ |
+Tu pedido será entregado en el día y horario acordado.`;
+
+test('lee la tabla de un mail de Vea', () => {
+  const r = E.parseReceipt(VEA_MAIL);
+  assert.deepEqual(r.map((x) => x.name), ['Yerba Mate Playadito Suave 1 Kg', 'Fideos Terrabusi Coditos X500g', 'Carne Molida De Novillo Por Kg']);
+  assert.equal(r[1].qty, 2);
+  assert.equal(r[1].price, 1050);
+  assert.equal(r[2].qty, 1.5);
+  assert.equal(r[2].price, 8999);
+  const s = E.createState();
+  const m = E.parseOrderMeta(VEA_MAIL, s.stores);
+  assert.equal(new Date(m.date).getDate(), 13);
+  assert.equal(m.ref, 'v12345678ABCD-01');
+});
+
+test('lee un mail de ModoMarket (precio unitario)', () => {
+  const r = E.parseReceipt(MODO_MAIL);
+  assert.equal(r.length, 2);
+  assert.deepEqual(r[0], { name: 'Coca Cola X 2.25 Lt', qty: 2, price: 3700, lineTotal: 7400 });
+  const m = E.parseOrderMeta(MODO_MAIL, E.createState().stores);
+  assert.equal(m.storeId, 'modomarket');
+  assert.equal(m.ref, '1111222233334-01');
+  assert.equal(new Date(m.date).getMonth(), 10);
+});
+
+test('agrupa variantes del mismo producto y no carga dos veces un pedido', () => {
+  const s = E.createState();
+  const fideos = E.getOrCreateItem(s, 'Fideos');
+  const trip = E.recordTrip(s, [
+    { itemId: fideos.id, alias: 'Fideos Terrabusi Coditos X500g', qty: 2, price: 1000 },
+    { itemId: fideos.id, alias: 'Fideos Lucchetti Tirabuzón', qty: 1, price: 1600 },
+  ], { t: T0, ref: 'A-1' });
+  assert.equal(trip.items, 1);
+  assert.equal(fideos.purchases.length, 1);
+  assert.equal(fideos.purchases[0].qty, 3);
+  assert.equal(fideos.purchases[0].price, 1200);
+  assert.equal(E.findItem(s, 'fideos terrabusi coditos x500g').id, fideos.id, 'recuerda el alias');
+  assert.ok(E.recordTrip(s, [{ name: 'Pan' }], { ref: 'A-1' }).duplicate);
+});
+
+test('propone productos conocidos para nombres nuevos', () => {
+  const s = E.createState();
+  E.getOrCreateItem(s, 'Fideos');
+  E.getOrCreateItem(s, 'Puré de tomate');
+  const pan = E.getOrCreateItem(s, 'Pan lactal');
+  assert.equal(E.bestMatches(s, 'Fideos Don Vicente Rigatti X 500 G')[0].item.name, 'Fideos');
+  assert.equal(E.bestMatches(s, 'Fideos Don Vicente Rigatti X 500 G')[0].score, 1);
+  assert.equal(E.bestMatches(s, 'Pure Tomate La Huerta X 530 Gr')[0].item.name, 'Puré de tomate');
+  E.addAlias(s, pan.id, 'Pan De Mesa Lactal X 460 Gr');
+  assert.ok(E.bestMatches(s, 'Pan De Mesa Lactal X 460 Gr')[0].exact);
+  assert.equal(E.bestMatches(s, 'Detergente Cif').length, 0);
+});
+
+test('separa lo que hace muchísimo no se registra', () => {
+  const s = E.createState();
+  for (let i = 0; i < 3; i++) E.recordTrip(s, [{ name: 'Yerba' }], { t: T0 + i * 10 * DAY });
+  const last = T0 + 20 * DAY;
+  assert.equal(E.predictions(s, last + 12 * DAY)[0].stale, false);
+  assert.equal(E.predictions(s, last + 200 * DAY)[0].stale, true);
+});
+
+test('un hueco largo sin registrar no arruina el intervalo', () => {
+  const s = E.createState();
+  for (const d of [0, 30, 58, 90, 400]) E.recordTrip(s, [{ name: 'Fideos' }], { t: T0 + d * DAY });
+  const st = E.intervalStats(E.findItem(s, 'fideos'));
+  assert.ok(st.interval > 25 && st.interval < 35, `fue ${st.interval}`);
+  assert.equal(st.skipped, 1);
+});

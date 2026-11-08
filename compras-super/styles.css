@@ -49,6 +49,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body {
   font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -164,7 +165,13 @@ label > input, label > select { display: block; width: 100%; margin-top: .2rem; 
 .prod .meta { color: var(--muted); font-size: .82rem; grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .3rem .8rem; }
 
 /* Pedido */
-.preview-row { display: grid; grid-template-columns: auto 1fr 3.6rem 5.6rem; gap: .4rem; align-items: center; margin: .3rem 0; }
+.preview-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.4rem 5.2rem; gap: .4rem; align-items: center; margin: .45rem 0; }
+.pv-name { display: grid; gap: .2rem; min-width: 0; }
+.pv-name select { font-size: .8rem; padding: .2rem .4rem; }
+.pv-name select.new { border-color: var(--accent); color: var(--accent); }
+.pv-name select.known { color: var(--muted); }
+details.card summary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+details.card summary .hint { margin: 0; }
 .preview-row input[type="text"], .preview-row input[type="number"] { width: 100%; padding: .35rem .45rem; font-size: .88rem; }
 
 /* Ajustes */

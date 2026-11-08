@@ -8,16 +8,19 @@
   let state = load();
   let acIndex = -1;
   let orderDraft = [];
+  let orderMeta = {};
 
   // ---------- persistencia ----------
+  // COMPRAS_SEED: historial inicial opcional que se inyecta al publicar (ver scripts/build-single.js).
+  function seed() {
+    return window.COMPRAS_SEED ? E.migrate(JSON.parse(JSON.stringify(window.COMPRAS_SEED))) : E.createState();
+  }
   function load() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      return E.migrate(raw ? JSON.parse(raw) : null);
-    } catch (e) {
-      console.warn('No se pudo leer el estado', e);
-      return E.createState();
-    }
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { console.warn('Sin almacenamiento local', e); }
+    if (!raw) return seed();
+    try { return E.migrate(JSON.parse(raw)); }
+    catch (e) { console.warn('No se pudo leer el estado', e); return seed(); }
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -73,7 +76,9 @@
 
   // ---------- sugerencias ----------
   function renderSuggestions() {
-    const preds = E.predictions(state).slice(0, 10);
+    const all = E.predictions(state);
+    const preds = all.filter((p) => !p.stale).slice(0, 10);
+    const stale = all.filter((p) => p.stale);
     const combos = E.comboSuggestions(state, 4);
     let html = '';
     if (preds.length) {
@@ -81,13 +86,26 @@
       for (const p of preds) {
         const late = p.daysSince > p.interval ? ' · <b>atrasado</b>' : '';
         html += `<div class="sugg">
-          <span class="name">${esc(p.item.name)}${p.qty !== 1 ? ` <small>×${p.qty}</small>` : ''}
+          <span class="name">${esc(p.item.name)}${p.qty !== 1 ? ` <small>×${fmtQty(p.qty)}</small>` : ''}
             <span class="why">Lo comprás cada ~${daysText(p.interval)} · hace ${daysText(p.daysSince)}${late}</span></span>
           <button class="btn small primary" data-act="add-pred" data-id="${p.item.id}">+</button>
           <button class="btn small ghost" data-act="dismiss" data-id="${p.item.id}" title="No lo necesito ahora">No ahora</button>
         </div>`;
       }
       html += '</div>';
+    }
+    if (stale.length) {
+      html += `<details class="card"${preds.length ? '' : ' open'}><summary><b>Lo que solías comprar</b> <span class="hint">${stale.length} productos sin registrar hace mucho</span></summary>
+        <p class="hint">Si los compraste en el súper sin anotarlos, no pasa nada: cuando registres la próxima compra se reacomoda solo.</p>`;
+      for (const p of stale.slice(0, 15)) {
+        html += `<div class="sugg">
+          <span class="name">${esc(p.item.name)}${p.qty !== 1 ? ` <small>×${fmtQty(p.qty)}</small>` : ''}
+            <span class="why">Cada ~${daysText(p.interval)} · ${p.item.purchases.length} compras registradas</span></span>
+          <button class="btn small primary" data-act="add-pred" data-id="${p.item.id}">+</button>
+          <button class="btn small ghost" data-act="dismiss" data-id="${p.item.id}" title="No lo necesito ahora">No ahora</button>
+        </div>`;
+      }
+      html += '</details>';
     }
     if (combos.length) {
       html += `<div class="card"><h4>Solés llevar también</h4>`;
@@ -223,22 +241,36 @@
   }
 
   // ---------- pedido ----------
+  // Para cada línea del pedido: ¿es un producto que ya conozco? (por alias o parecido)
+  function matchDraft() {
+    for (const r of orderDraft) {
+      r.candidates = E.bestMatches(state, r.name, 3);
+      const top = r.candidates[0];
+      if (r.target === undefined) r.target = top && top.score >= 0.99 ? top.item.id : '';
+    }
+  }
   function renderOrderPreview() {
     const el = $('#orderPreview');
     if (!orderDraft.length) { el.innerHTML = ''; return; }
     const rows = orderDraft.map((r, i) => {
-      const known = E.findItem(state, r.name);
+      const opts = [`<option value="">＋ Nuevo producto</option>`]
+        .concat((r.candidates || []).map((c) => `<option value="${c.item.id}" ${r.target === c.item.id ? 'selected' : ''}>= ${esc(c.item.name)}</option>`))
+        .join('');
       return `<div class="preview-row" data-i="${i}">
         <input type="checkbox" data-f="on" ${r.on ? 'checked' : ''} aria-label="Incluir">
-        <input type="text" data-f="name" value="${esc(r.name)}" title="${known ? 'Ya conocido' : 'Producto nuevo'}" aria-label="Nombre"
-          style="${known ? '' : 'border-color: var(--accent)'}">
+        <div class="pv-name">
+          <input type="text" data-f="name" value="${esc(r.name)}" aria-label="Nombre">
+          <select data-f="target" class="${r.target ? 'known' : 'new'}" aria-label="Guardar como">${opts}</select>
+        </div>
         <input type="number" data-f="qty" value="${esc(r.qty)}" min="0" step="any" aria-label="Cantidad">
         <input type="number" data-f="price" value="${r.price ?? ''}" min="0" step="any" placeholder="$ unit." aria-label="Precio unitario">
       </div>`;
     }).join('');
-    const nuevos = orderDraft.filter((r) => !E.findItem(state, r.name)).length;
-    el.innerHTML = `<div class="card"><h4>${orderDraft.length} productos detectados <small class="hint">${nuevos} nuevos (borde verde)</small></h4>
-      <div class="preview-row hint"><span></span><span>Producto</span><span>Cant.</span><span>$ unitario</span></div>
+    const known = orderDraft.filter((r) => r.target).length;
+    const total = orderDraft.filter((r) => r.on).reduce((a, r) => a + (r.price || 0) * (r.qty || 1), 0);
+    el.innerHTML = `<div class="card"><h4>${orderDraft.length} productos · ${money(total)}</h4>
+      <p class="hint">${known} reconocidos, ${orderDraft.length - known} nuevos. Si un producto nuevo es algo que ya comprás con otro nombre, elegilo en el menú: la próxima vez lo reconoce solo.</p>
+      <div class="preview-row hint"><span></span><span>Producto · se guarda como</span><span>Cant.</span><span>$ unit.</span></div>
       ${rows}
       <div class="actions" style="margin-top:.6rem"><span class="grow"></span>
         <button class="btn" data-act="order-cancel">Cancelar</button>
@@ -313,7 +345,7 @@
       E.dismissSuggestion(state, id);
       toast('Entendido, lo voy a sugerir con menos frecuencia');
     } else if (b.dataset.act === 'add-all') {
-      for (const p of E.predictions(state).slice(0, 10)) E.addToList(state, p.item.name, { source: 'prediccion' });
+      for (const p of E.predictions(state).filter((x) => !x.stale).slice(0, 10)) E.addToList(state, p.item.name, { source: 'prediccion' });
     }
     commit();
   });
@@ -368,8 +400,17 @@
   // Pedido
   $('#orderDate').value = todayISO();
   $('#btnParse').addEventListener('click', () => {
-    orderDraft = E.parseReceipt($('#orderText').value).map((r) => ({ ...r, on: true }));
+    const text = $('#orderText').value;
+    orderDraft = E.parseReceipt(text).map((r) => ({ ...r, on: true }));
+    orderMeta = E.parseOrderMeta(text, state.stores);
+    if (orderMeta.date) {
+      const d = new Date(orderMeta.date);
+      $('#orderDate').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    if (orderMeta.storeId) $('#orderStore').value = orderMeta.storeId;
     if (!orderDraft.length) toast('No encontré productos en el texto');
+    else if (orderMeta.ref && state.trips.some((t) => t.ref === orderMeta.ref)) toast(`Ojo: el pedido ${orderMeta.ref} ya está cargado`);
+    matchDraft();
     renderOrderPreview();
   });
   $('#orderPreview').addEventListener('input', (e) => {
@@ -378,24 +419,30 @@
     const r = orderDraft[+row.dataset.i];
     const f = e.target.dataset.f;
     if (f === 'on') r.on = e.target.checked;
+    else if (f === 'target') { r.target = e.target.value; e.target.className = r.target ? 'known' : 'new'; }
     else if (f === 'name') r.name = e.target.value;
     else r[f] = E.parseNumber(e.target.value);
   });
   $('#orderPreview').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
-    if (b.dataset.act === 'order-cancel') { orderDraft = []; renderOrderPreview(); return; }
+    if (b.dataset.act === 'order-cancel') { orderDraft = []; orderMeta = {}; renderOrderPreview(); return; }
     if (b.dataset.act === 'order-save') {
       const rows = orderDraft.filter((r) => r.on && r.name.trim());
       if (!rows.length) return;
       const [y, m, d] = $('#orderDate').value.split('-').map(Number);
       const t = y ? new Date(y, m - 1, d, 12).getTime() : Date.now();
       const store = $('#orderStore').value;
-      E.recordTrip(state, rows.map((r) => ({ name: r.name.trim(), qty: r.qty, price: r.price })), { t, store, source: 'pedido' });
+      const entries = rows.map((r) => r.target && state.items[r.target]
+        ? { itemId: r.target, alias: r.name.trim(), qty: r.qty, price: r.price }
+        : { name: r.name.trim(), qty: r.qty, price: r.price });
+      const trip = E.recordTrip(state, entries, { t, store, source: 'pedido', ref: orderMeta.ref });
+      if (trip && trip.duplicate) { toast(`El pedido ${trip.ref} ya estaba cargado`); return; }
       // Lo que estaba en la lista y vino en el pedido, sale de la lista.
-      const ids = new Set(rows.map((r) => (E.findItem(state, r.name) || {}).id));
+      const ids = new Set(rows.map((r) => r.target || (E.findItem(state, r.name) || {}).id));
       state.list = state.list.filter((l) => !ids.has(l.itemId));
       orderDraft = [];
+      orderMeta = {};
       $('#orderText').value = '';
       renderOrderPreview();
       commit();
@@ -493,6 +540,16 @@
         .map(([name, , qty, price]) => ({ name, qty, price: Math.round(price * (1 + (84 - day) * 0.002) * (0.95 + Math.random() * 0.1)) }));
       if (entries.length) E.recordTrip(state, entries, { t, store: stores[day % Math.min(3, stores.length)], source: 'demo' });
     }
+  }
+
+  if (window.COMPRAS_SEED) {
+    $('#btnSeed').hidden = false;
+    $('#btnSeed').addEventListener('click', async () => {
+      if (!(await askConfirm('Esto reemplaza tus datos actuales por el historial importado de tus mails. ¿Seguir?', 'Reemplazar', true))) return;
+      state = seed();
+      commit();
+      toast('Historial de pedidos cargado');
+    });
   }
 
   // Navegación
