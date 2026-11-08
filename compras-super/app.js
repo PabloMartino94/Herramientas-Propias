@@ -38,6 +38,17 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
   }
+  function askConfirm(msg, okLabel = 'Aceptar', danger = false) {
+    return new Promise((resolve) => {
+      const d = $('#confirmDialog');
+      $('#confirmMsg').textContent = msg;
+      $('#confirmYes').textContent = okLabel;
+      $('#confirmYes').className = 'btn ' + (danger ? 'danger' : 'primary');
+      d.returnValue = '';
+      d.addEventListener('close', () => resolve(d.returnValue === 'yes'), { once: true });
+      d.showModal();
+    });
+  }
   function daysText(n) { return n === 1 ? '1 día' : `${n} días`; }
 
   // ---------- render general ----------
@@ -133,7 +144,7 @@
     wrap.innerHTML = html;
     const { total, missing } = E.estimateTotal(state, state.currentStore);
     const checked = state.list.filter((l) => l.checked).length;
-    $('#totalLabel').textContent = `${state.list.length} productos · ~${money(total)}`;
+    $('#totalLabel').textContent = `${state.list.length} ${state.list.length === 1 ? 'producto' : 'productos'}${total ? ' · ~' + money(total) : ''}`;
     $('#totalMissing').textContent = [checked ? `${checked} tildados` : '', missing ? `${missing} sin precio conocido` : ''].filter(Boolean).join(' · ');
     $('#listFooter').hidden = false;
   }
@@ -261,7 +272,9 @@
       if (mergeInto) { E.mergeItems(state, mergeInto, it.id); toast('Productos unidos'); }
       commit();
     } else if (v === 'delete') {
-      if (confirm(`¿Eliminar "${it.name}" y su historial?`)) { E.deleteItem(state, it.id); commit(); }
+      const id = it.id;
+      askConfirm(`¿Eliminar "${it.name}" y todo su historial?`, 'Eliminar', true)
+        .then((ok) => { if (ok) { E.deleteItem(state, id); commit(); } });
     }
     editingId = null;
   });
@@ -332,21 +345,21 @@
   });
 
   $('#btnCopy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(E.listAsText(state)); toast('Lista copiada'); }
-    catch { toast('No se pudo copiar'); }
-  });
-  $('#btnShare').addEventListener('click', async () => {
     const text = E.listAsText(state);
-    if (navigator.share) { try { await navigator.share({ title: 'Lista del súper', text }); } catch { /* cancelado */ } }
-    else window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+    try { await navigator.clipboard.writeText(text); toast('Lista copiada'); }
+    catch { $('#backupText').value = text; toast('No se pudo copiar automáticamente'); }
   });
-  $('#btnCheckout').addEventListener('click', () => {
+  // El link de WhatsApp se arma al tocarlo, con la lista del momento.
+  $('#btnShare').addEventListener('click', (e) => {
+    e.currentTarget.href = 'https://wa.me/?text=' + encodeURIComponent(E.listAsText(state));
+  });
+  $('#btnCheckout').addEventListener('click', async () => {
     const checked = state.list.filter((l) => l.checked).length;
     const n = checked || state.list.length;
     const msg = checked
-      ? `¿Registrar la compra de ${n} productos tildados en ${storeName(state.currentStore)}? Los no tildados quedan en la lista.`
-      : `No tildaste nada: ¿registrar los ${n} productos como comprados en ${storeName(state.currentStore)}?`;
-    if (!confirm(msg)) return;
+      ? `¿Registrar la compra de ${n === 1 ? '1 producto tildado' : n + ' productos tildados'} en ${storeName(state.currentStore)}? Los no tildados quedan en la lista.`
+      : `No tildaste nada: ¿registrar ${n === 1 ? 'el producto' : 'los ' + n + ' productos'} como comprados en ${storeName(state.currentStore)}?`;
+    if (!(await askConfirm(msg, 'Registrar compra'))) return;
     const trip = E.checkout(state);
     commit();
     toast(`Compra registrada${trip.total ? ' · ' + money(trip.total) : ''}. ¡Aprendido!`);
@@ -417,13 +430,13 @@
     commit();
   });
   $('#btnAddStore').addEventListener('click', () => {
-    const name = prompt('Nombre del súper');
-    if (!name) return;
-    const searchUrl = prompt('URL de búsqueda (usá {q} donde va el producto). Tip: buscá algo en la web del súper y copiá la URL reemplazando el término por {q}.', 'https://www.google.com/search?q={q}') || '';
-    state.stores.push({ id: E.normalize(name).replace(/ /g, '-') + '-' + Date.now().toString(36).slice(-3), name, searchUrl });
+    state.stores.push({ id: 'super-' + Date.now().toString(36), name: 'Nuevo súper', searchUrl: 'https://www.google.com/search?q={q}' });
     commit();
+    const rows = $('#storesEdit').querySelectorAll('[data-f=name]');
+    rows[rows.length - 1].select();
+    toast('Poné el nombre y la URL de búsqueda con {q}');
   });
-  $('#btnExport').addEventListener('click', () => {
+  $('#btnExport') && $('#btnExport').addEventListener('click', () => {
     const blob = new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -431,26 +444,33 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
+  async function restore(text) {
+    let data;
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (!data || !data.items) { toast('Eso no es un respaldo válido'); return; }
+    if (!(await askConfirm('Esto reemplaza todos los datos actuales por los del respaldo. ¿Seguir?', 'Reemplazar', true))) return;
+    state = E.migrate(data);
+    commit();
+    toast('Respaldo restaurado');
+  }
   $('#importFile').addEventListener('change', async (e) => {
     const f = e.target.files[0];
-    if (!f) return;
-    try {
-      const data = JSON.parse(await f.text());
-      if (!data.items) throw new Error('formato');
-      if (!confirm('Esto reemplaza todos los datos actuales por los del respaldo. ¿Seguir?')) return;
-      state = E.migrate(data);
-      commit();
-      toast('Respaldo importado');
-    } catch { toast('El archivo no es un respaldo válido'); }
     e.target.value = '';
+    if (f) restore(await f.text());
   });
-  $('#btnReset').addEventListener('click', () => {
-    if (!confirm('¿Borrar TODO el historial y la lista? No se puede deshacer (salvo que tengas un respaldo).')) return;
+  $('#btnRestoreText').addEventListener('click', () => restore($('#backupText').value.trim()));
+  $('#btnCopyBackup').addEventListener('click', async () => {
+    const text = JSON.stringify(state);
+    try { await navigator.clipboard.writeText(text); toast('Respaldo copiado'); }
+    catch { $('#backupText').value = text; $('#backupText').select(); toast('Copialo desde el cuadro de abajo'); }
+  });
+  $('#btnReset').addEventListener('click', async () => {
+    if (!(await askConfirm('¿Borrar TODO el historial y la lista? No se puede deshacer salvo que tengas un respaldo.', 'Borrar todo', true))) return;
     state = E.createState();
     commit();
   });
-  $('#btnDemo').addEventListener('click', () => {
-    if (Object.keys(state.items).length && !confirm('Se van a sumar compras de ejemplo a tus datos. ¿Seguir?')) return;
+  $('#btnDemo').addEventListener('click', async () => {
+    if (Object.keys(state.items).length && !(await askConfirm('Se van a sumar compras de ejemplo a tus datos. ¿Seguir?'))) return;
     loadDemo();
     commit();
     toast('Datos de ejemplo cargados');

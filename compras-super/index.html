@@ -39,7 +39,7 @@
         <div class="total"><span id="totalLabel"></span><small id="totalMissing"></small></div>
         <div class="actions">
           <button id="btnCopy" class="btn">Copiar</button>
-          <button id="btnShare" class="btn">Compartir</button>
+          <a id="btnShare" class="btn" href="#" target="_blank" rel="noopener">WhatsApp</a>
           <button id="btnCheckout" class="btn primary">Terminar compra</button>
         </div>
       </div>
@@ -80,13 +80,16 @@
       </label>
 
       <h2>Datos</h2>
-      <p class="hint">Todo se guarda en este dispositivo. Exportá un respaldo de vez en cuando o para pasarlo a otro teléfono.</p>
+      <p class="hint">Todo se guarda en este dispositivo. Guardá un respaldo de vez en cuando o para pasarlo a otro teléfono. Si la descarga no anda, usá “Copiar respaldo” y pegalo en una nota; para recuperarlo, pegalo abajo.</p>
       <div class="actions wrap">
-        <button id="btnExport" class="btn">Exportar respaldo</button>
+        <button id="btnExport" class="btn">Descargar respaldo</button>
+        <button id="btnCopyBackup" class="btn">Copiar respaldo</button>
         <label class="btn">Importar respaldo<input id="importFile" type="file" accept="application/json" hidden></label>
         <button id="btnDemo" class="btn">Cargar datos de ejemplo</button>
         <button id="btnReset" class="btn danger">Borrar todo</button>
       </div>
+      <textarea id="backupText" rows="3" placeholder="Pegá acá un respaldo copiado…" aria-label="Respaldo pegado"></textarea>
+      <button id="btnRestoreText" class="btn">Restaurar desde texto</button>
     </section>
   </main>
 
@@ -111,6 +114,17 @@
         <span class="grow"></span>
         <button value="cancel" class="btn" formnovalidate>Cancelar</button>
         <button value="save" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog">
+    <form method="dialog">
+      <p id="confirmMsg"></p>
+      <div class="actions">
+        <span class="grow"></span>
+        <button value="no" class="btn">Cancelar</button>
+        <button value="yes" class="btn primary" id="confirmYes">Aceptar</button>
       </div>
     </form>
   </dialog>

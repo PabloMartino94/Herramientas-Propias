@@ -103,7 +103,7 @@
       pairs: {},        // "idA|idB" → veces comprados juntos
       wordCats: {},     // palabra → { categoría: peso } aprendido
       stores: defaultStores(),
-      currentStore: 'carrefour',
+      currentStore: 'vea',
       settings: { suggestThreshold: 0.85 },
     };
   }
@@ -111,11 +111,9 @@
   function defaultStores() {
     // Plantillas de búsqueda editables desde Ajustes. {q} = término buscado.
     return [
+      { id: 'vea', name: 'Vea', searchUrl: 'https://www.vea.com.ar/{q}?_q={q}&map=ft' },
+      { id: 'modomarket', name: 'ModoMarket', searchUrl: 'https://www.modomarket.com/{q}?_q={q}&map=ft' },
       { id: 'carrefour', name: 'Carrefour', searchUrl: 'https://www.carrefour.com.ar/{q}?_q={q}&map=ft' },
-      { id: 'jumbo', name: 'Jumbo', searchUrl: 'https://www.jumbo.com.ar/{q}?_q={q}&map=ft' },
-      { id: 'disco', name: 'Disco', searchUrl: 'https://www.disco.com.ar/{q}?_q={q}&map=ft' },
-      { id: 'dia', name: 'Día', searchUrl: 'https://diaonline.supermercadosdia.com.ar/{q}?_q={q}&map=ft' },
-      { id: 'coto', name: 'Coto', searchUrl: 'https://www.google.com/search?q=site%3Acotodigital3.com.ar+{q}' },
     ];
   }
 
