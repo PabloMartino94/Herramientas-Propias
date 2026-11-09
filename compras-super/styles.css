@@ -196,6 +196,19 @@ table.cmp td.na { color: var(--muted); }
 .spinner { width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); display: inline-block; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.ac li.opt { align-items: center; }
+.ac li.opt small.via { display: block; color: var(--muted); font-size: .75rem; }
+.ac li.ac-tools { display: grid; gap: .45rem; cursor: default; border-top: 1px solid var(--line); padding-top: .6rem; }
+.ac li.ac-tools:hover { background: none; }
+.ac li.ac-tools small { color: var(--muted); margin-right: .2rem; }
+.chip { font: inherit; font-size: .8rem; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: 99px; padding: .2rem .6rem; margin: .1rem .15rem .1rem 0; cursor: pointer; }
+.chip.ask { border-color: var(--accent); color: var(--accent); }
+.links a { color: var(--accent); margin-right: .7rem; font-size: .85rem; white-space: nowrap; }
+.finder-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .5rem 0; border-top: 1px solid var(--line); }
+.finder-row .links { display: block; margin-top: .15rem; }
+.finder-row.known { border-top: 0; background: var(--accent-soft); padding: .5rem .6rem; border-radius: 10px; }
+#finderOut { margin-top: .6rem; }
+.iname small.note { color: var(--text); }
 details.card summary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
 details.card summary .hint { margin: 0; }
 .preview-row input[type="text"], .preview-row input[type="number"] { width: 100%; padding: .35rem .45rem; font-size: .88rem; }

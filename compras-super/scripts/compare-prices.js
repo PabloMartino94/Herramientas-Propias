@@ -61,20 +61,39 @@ function variantPenalty(query, productName) {
 function packCount(s) {
   const n = normalize(s).replace(/,/g, '.');
   if (/six\s*pack/.test(n)) return 6;
-  const m = n.match(/multipack\s*x?\s*(\d+)/) || n.match(/\bpack\s*x?\s*(\d+)/) || n.match(/\bx\s*(\d+)\s*(?:un|u|uni|unid|unidades)\b/) ||
-    n.match(/\b(\d+)\s*(?:un|uni|unid|unidades)\b/) || n.match(/\b(\d+)\s*x\s*\d+\s*(?:mt|mts|m)\b/);
+  const m = n.match(/multipack\s*x?\s*(\d+)/) || n.match(/\bpack\s*x?\s*(\d+)/) || n.match(/\bx\s*(\d+)\s*(?:un|u|uni|unid|unidades|sob|sobre|sobres|sobrecitos)\b/) ||
+    n.match(/\b(\d+)\s*(?:un|uni|unid|unidades|sob|sobres)\b/) || n.match(/\b(\d+)\s*x\s*\d+\s*(?:mt|mts|m)\b/);
   const v = m ? parseInt(m[1], 10) : 1;
   return v > 0 && v <= 48 ? v : 1;
 }
-const SYNONYMS = [['molida', 'picada'], ['pure', 'pulpa'], ['crema dental', 'pasta dental']];
+// Mismo producto, distintos nombres según el súper (igual que en engine.js).
+const SYNONYM_GROUPS = [
+  ['caldo en polvo', 'sabor en polvo', 'saborizador', 'mix de sabor'],
+  ['caldo en cubos', 'caldo cubos'],
+  ['molida', 'picada'],
+  ['pure de tomate', 'pulpa de tomate', 'tomate triturado'],
+  ['pasta dental', 'crema dental'],
+  ['rollo de cocina', 'papel de cocina', 'rollos de cocina'],
+  ['lavandina', 'cloro'],
+  ['jabon en polvo', 'jabon para ropa'],
+  ['queso untable', 'queso crema'],
+  ['desodorante', 'antitranspirante'],
+  ['albahaca', 'albaca'],
+  ['manteca', 'mantequilla'],
+  ['preservativos', 'preservativo'],
+  ['salchichas', 'panchos'],
+];
+// Variantes de búsqueda reemplazando cada sinónimo que aparezca (máx. 4 para no saturar las webs).
 function expand(query) {
-  const n = normalize(query);
+  const n = normalize(query).replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
   const out = [n];
-  for (const [a, b] of SYNONYMS) {
-    if (n.includes(a)) out.push(n.replace(a, b));
-    else if (n.includes(b)) out.push(n.replace(b, a));
+  for (const g of SYNONYM_GROUPS) {
+    for (const term of g) {
+      if (!(' ' + n + ' ').includes(' ' + term + ' ')) continue;
+      for (const other of g) if (other !== term) out.push((' ' + n + ' ').replace(' ' + term + ' ', ' ' + other + ' ').trim());
+    }
   }
-  return out;
+  return [...new Set(out)].slice(0, 4);
 }
 
 // Cuánto de lo buscado aparece en el producto (0..1), solo palabras.
@@ -191,6 +210,7 @@ function modeSize(list) {
 
 // Busca el producto en un súper. Devuelve el mejor candidato o null.
 async function findInStore(store, item) {
+  item = { ...item, name: String(item.name || '').replace(/\s*\([^)]*\)/g, '').trim() };
   const specific = (item.queries || []).filter(Boolean).slice(0, 3);
   // 1) Lo mismo que ya compraste (cualquiera de las versiones): el más barato de esos.
   const same = [];
@@ -210,11 +230,22 @@ async function findInStore(store, item) {
   const refSizes = sizes(ref);
   for (const name of expand(item.name)) {
     const res = await search(store, name);
-    const words = sigWords(name);
+    const words = [...new Set(sigWords(name))];
+    const phrase = ' ' + normalize(name).replace(/[.,]/g, ' ').replace(/\s+/g, ' ') + ' ';
     let pool = res.filter((r) => {
+      const pn = ' ' + normalize(r.name).replace(/[.,]/g, ' ').replace(/\s+/g, ' ') + ' ';
       const pw = new Set(sigWords(r.name));
-      return words.every((w) => pw.has(w)) && !variantPenalty(ref, r.name) && (item.unit !== 'kg' || r.offer.byKg);
+      // La frase tal cual ("sabor en polvo"), o todas las palabras importantes si son al menos dos
+      // (con una sola, "polvo" traería jugo, cacao y leche en polvo).
+      const ok = pn.includes(phrase) || (words.length >= 2 && words.every((w) => pw.has(w)));
+      return ok && !variantPenalty(ref, r.name) && (item.unit !== 'kg' || r.offer.byKg);
     });
+    // Si lo comprás en packs (4 sobres), preferir envases iguales antes que unidades sueltas o frascos.
+    const refPack = packCount(ref);
+    if (refPack > 1) {
+      const samePack = pool.filter((r) => packCount(r.name) === refPack);
+      if (samePack.length) pool = samePack;
+    }
     const target = refSizes.size ? refSizes : new Set([modeSize(pool)].filter(Boolean));
     if (target.size) {
       const sized = pool.filter((r) => [...sizes(r.name)].some((x) => target.has(x)));

@@ -253,3 +253,34 @@ test('arma el pedido para el comparador con los nombres originales', () => {
   assert.equal(req.items[1].unit, 'kg');
   assert.equal(req.items[1].name, 'Carne molida');
 });
+
+test('encuentra productos por sinónimos y por cómo vinieron en el pedido', () => {
+  const s = E.createState();
+  const sab = E.getOrCreateItem(s, 'Saborizador en polvo');
+  E.recordTrip(s, [{ itemId: sab.id, alias: 'Sabor En Polvo Panceta Y Hierbas 4 Un Alicante' }], { t: T0 });
+  E.getOrCreateItem(s, 'Leche en polvo');
+  const r = E.searchCatalog(s, 'caldo en polvo');
+  assert.equal(r[0].item.id, sab.id);
+  assert.ok(E.otherNames('caldo en polvo').includes('saborizador'));
+  assert.equal(E.searchCatalog(s, 'panceta')[0].item.id, sab.id, 'por el nombre del pedido');
+  assert.ok(E.otherNames('sabor en polvo albaca').includes('sabor en polvo albahaca'));
+  assert.ok(E.expandTerms('carne picada').includes('carne molida'));
+});
+
+test('la nota de la compra va en la lista que se comparte', () => {
+  const s = E.createState();
+  const l = E.addToList(s, 'Saborizador en polvo', { qty: 3 });
+  l.note = 'panceta, verdura, albahaca';
+  assert.match(E.listAsText(s), /3 x Saborizador en polvo \(panceta, verdura, albahaca\)/);
+});
+
+test('una descripción propia ayuda a encontrar el producto pero no se busca en las webs', () => {
+  const s = E.createState();
+  const it = E.getOrCreateItem(s, 'Sabor en polvo (sobres)');
+  E.addAlias(s, it.id, 'los paquetitos de caldo de sabor panceta, vegetales, albaca', { raw: false });
+  assert.equal(E.searchCatalog(s, 'paquetitos de caldo')[0].item.id, it.id);
+  E.addToList(s, 'Sabor en polvo (sobres)');
+  const req = E.comparisonRequest(s);
+  assert.equal(req.items[0].name, 'Sabor en polvo');
+  assert.ok(!req.items[0].queries.some((q) => /paquetitos/.test(q)));
+});

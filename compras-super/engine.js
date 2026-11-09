@@ -198,12 +198,14 @@
     for (const k of Object.keys(state.pairs)) if (k.split('|').includes(itemId)) delete state.pairs[k];
   }
 
-  function addAlias(state, itemId, name) {
+  // opts.raw = false: es una descripción tuya, no un nombre de producto del súper (no se usa para buscar en las webs).
+  function addAlias(state, itemId, name, opts = {}) {
     const it = state.items[itemId];
     const n = normalize(name);
     if (!it || !n) return;
     // Nombre original (con puntos y comas: "2.25 Lt") para buscarlo tal cual en las webs.
-    it.raw = (it.raw || []).filter((r) => normalize(r) !== n).concat(String(name).trim()).slice(-6);
+    if (opts.raw !== false) it.raw = (it.raw || []).filter((r) => normalize(r) !== n).concat(String(name).trim()).slice(-6);
+    else it.raw = it.raw || []; // así el comparador no usa los alias (que incluyen descripciones) como búsqueda
     if (n === it.key || it.aliases.includes(n)) return;
     it.aliases.push(n);
   }
@@ -277,28 +279,101 @@
 
   // ---------- autocompletado ----------
 
-  function completions(state, query, limit = 6) {
-    const q = normalize(query);
-    if (!q) return [];
-    const qWords = q.split(' ');
+  // Mismo producto, distintos nombres según el súper o la costumbre. Cada grupo son formas de decir lo mismo.
+  const SYNONYM_GROUPS = [
+    ['caldo en polvo', 'sabor en polvo', 'saborizador', 'mix de sabor', 'sobres de sabor', 'caldito en polvo'],
+    ['caldo en cubos', 'cubito', 'cubitos', 'caldo cubo'],
+    ['carne molida', 'carne picada'],
+    ['pure de tomate', 'pulpa de tomate', 'tomate triturado'],
+    ['pasta dental', 'crema dental', 'dentifrico'],
+    ['rollo de cocina', 'papel de cocina', 'toalla de cocina', 'rollos de cocina'],
+    ['lavandina', 'cloro', 'agua lavandina'],
+    ['jabon en polvo', 'jabon para ropa', 'detergente para ropa'],
+    ['queso untable', 'queso crema'],
+    ['papel higienico', 'papel toilette'],
+    ['desodorante', 'antitranspirante'],
+    ['preservativo', 'preservativos', 'condon', 'profilactico'],
+    ['albahaca', 'albaca'],
+    ['manteca', 'mantequilla'],
+    ['palta', 'aguacate'],
+    ['frutilla', 'fresa'],
+    ['durazno', 'melocoton'],
+    ['choclo', 'maiz'],
+    ['anana', 'pina'],
+    ['arveja', 'arvejas', 'guisante'],
+    ['poroto', 'porotos', 'frijol'],
+    ['zapallito', 'calabacin'],
+    ['detergente', 'lavavajillas'],
+    ['suavizante', 'acondicionador para ropa'],
+    ['gaseosa', 'bebida cola'],
+    ['fideos', 'pasta seca'],
+    ['servilletas', 'servilleta de papel'],
+    ['salchichas', 'panchos'],
+    ['pan de pancho', 'pan para pancho'],
+    ['repasador', 'trapo de cocina'],
+  ].map((g) => g.map(normalize));
+
+  // Variantes de búsqueda: el texto tal cual y reemplazando cada sinónimo que aparezca.
+  function expandTerms(text) {
+    const n = normalize(text);
+    if (!n) return [];
+    const out = new Set([n]);
+    for (const g of SYNONYM_GROUPS) {
+      for (const term of g) {
+        if (!(' ' + n + ' ').includes(' ' + term + ' ')) continue;
+        for (const other of g) if (other !== term) out.add((' ' + n + ' ').replace(' ' + term + ' ', ' ' + other + ' ').trim());
+      }
+    }
+    return [...out];
+  }
+  // Otros nombres con que se lo puede encontrar (sin el texto original).
+  function otherNames(text) {
+    return expandTerms(text).slice(1);
+  }
+
+  const stem = (w) => w.replace(/(es|s)$/, '');
+  // Busca en tus productos por nombre, por cómo vino en tus pedidos y por sinónimos.
+  // Devuelve [{ item, via }] donde via es el nombre con que coincidió si no fue el principal.
+  function searchCatalog(state, query, limit = 6) {
+    const variants = expandTerms(query);
+    if (!variants.length) return [];
     const now = Date.now();
     const out = [];
     for (const id in state.items) {
       const it = state.items[id];
       const keys = [it.key, ...(it.aliases || [])];
       let match = 0;
-      for (const k of keys) {
-        if (k.startsWith(q)) match = Math.max(match, 3);
-        else if (k.split(' ').some((w) => w.startsWith(q))) match = Math.max(match, 2);
-        else if (qWords.every((qw) => k.includes(qw))) match = Math.max(match, 1);
+      let via = null;
+      for (const q of variants) {
+        const qWords = q.split(' ');
+        const qSig = qWords.filter((w) => w.length >= 3).map(stem);
+        for (const k of keys) {
+          const kWords = k.split(' ');
+          let m = 0;
+          if (k.startsWith(q)) m = 3;
+          else if (kWords.some((w) => w.startsWith(q))) m = 2.5;
+          else if (qWords.every((qw) => k.includes(qw))) m = 2;
+          else if (qSig.length >= 2) {
+            // Coincidencia parcial: la mayoría de las palabras importantes (plural/singular da igual).
+            const kStem = new Set(kWords.map(stem));
+            const hit = qSig.filter((w) => kStem.has(w)).length;
+            if (hit >= Math.ceil(qSig.length * 0.66)) m = 1;
+          }
+          if (q !== variants[0]) m *= 0.9; // un poco menos que el texto tal cual
+          if (m > match) { match = m; via = k === it.key ? null : k; }
+        }
       }
       if (!match) continue;
       const freq = it.purchases.length;
       const last = it.purchases.length ? it.purchases[it.purchases.length - 1].t : it.createdAt;
       const recency = Math.exp(-(now - last) / (60 * DAY));
-      out.push({ item: it, score: match * 10 + Math.log1p(freq) * 3 + recency * 2 });
+      out.push({ item: it, via, score: match * 10 + Math.log1p(freq) * 3 + recency * 2 });
     }
-    return out.sort((a, b) => b.score - a.score).slice(0, limit).map((o) => o.item);
+    return out.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  function completions(state, query, limit = 6) {
+    return searchCatalog(state, query, limit).map((o) => o.item);
   }
 
   // ---------- lista ----------
@@ -672,7 +747,7 @@
       lines.push(`*${cat}*`);
       for (const l of entries) {
         const it = state.items[l.itemId];
-        lines.push(`- ${l.qty !== 1 ? l.qty + ' x ' : ''}${it.name}`);
+        lines.push(`- ${l.qty !== 1 ? l.qty + ' x ' : ''}${it.name}${l.note ? ` (${l.note})` : ''}`);
       }
     }
     return lines.join('\n');
@@ -704,7 +779,7 @@
         const it = state.items[l.itemId];
         if (!it) return null;
         const kg = /\(kg\)|\bkg\b/i.test(it.name) || !Number.isInteger(l.qty);
-        return { id: it.id, name: it.name.replace(/\s*\(kg\)/i, ''), qty: l.qty || 1, unit: kg ? 'kg' : 'u', queries: [...(it.raw && it.raw.length ? it.raw : it.aliases)].reverse().slice(0, 3) };
+        return { id: it.id, name: it.name.replace(/\s*\([^)]*\)/g, '').trim(), qty: l.qty || 1, unit: kg ? 'kg' : 'u', queries: [...(it.raw ? it.raw : it.aliases)].reverse().slice(0, 3) };
       }).filter(Boolean),
     };
   }
@@ -716,7 +791,7 @@
 
   const api = {
     DAY, CATEGORIES, createState, migrate, normalize, parseNumber,
-    findItem, getOrCreateItem, renameItem, mergeItems, deleteItem,
+    findItem, getOrCreateItem, searchCatalog, expandTerms, otherNames, renameItem, mergeItems, deleteItem,
     inferCategory, setCategory, completions,
     addToList, removeFromList, typicalQty,
     intervalStats, predictions, dismissSuggestion, reviewItems, hideFromReview,

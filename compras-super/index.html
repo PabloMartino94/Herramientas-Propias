@@ -108,6 +108,7 @@
     <form method="dialog" id="itemForm">
       <h3>Editar producto</h3>
       <label>Nombre <input id="dlgName" type="text" required></label>
+      <label id="dlgNoteWrap">Nota para esta compra <input id="dlgNote" type="text" placeholder="ej: sabores panceta, verdura y albahaca"></label>
       <label>Categoría <select id="dlgCat"></select></label>
       <label>Unir con otro (mismo producto con otro nombre)
         <select id="dlgMerge"><option value="">— no unir —</option></select>
@@ -119,6 +120,20 @@
         <button value="cancel" class="btn" formnovalidate>Cancelar</button>
         <button value="save" class="btn primary">Guardar</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="finderDialog">
+    <form method="dialog" id="finderForm">
+      <h3>¿Cómo se llama en el súper?</h3>
+      <p class="hint">Describilo como te salga. Claude te dice cómo suele aparecer en Vea, ModoMarket y Carrefour y qué marcas buscar.</p>
+      <textarea id="finderText" rows="3" placeholder="ej: los paquetitos de caldo en polvo de sabores, panceta, verdura, albahaca"></textarea>
+      <div class="actions">
+        <span class="grow"></span>
+        <button value="close" class="btn" formnovalidate>Cerrar</button>
+        <button type="button" class="btn primary" id="finderAsk">Preguntar</button>
+      </div>
+      <div id="finderOut" aria-live="polite"></div>
     </form>
   </dialog>
 
