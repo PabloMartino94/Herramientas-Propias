@@ -6,7 +6,11 @@ y guarda todo en el dispositivo, sin servidores ni cuentas.
 
 ## Cómo se usa
 
-1. **Lista**: escribí lo que necesitás (`2 leche`, `yerba`). El autocompletado prioriza lo que más comprás.
+1. **Lista**: escribí lo que necesitás (`2 leche`, `yerba`), o varios de una vez (`leche, pan, 2 yerba`).
+   El autocompletado prioriza lo que más comprás.
+   - **Lo que compraste antes**: todo tu historial, primero lo que según tu ritmo ya toca. ＋ lo suma, ✕ lo
+     descarta hasta tu próxima compra.
+   - **Comparar**: busca tu lista en Vea, ModoMarket y Carrefour y te dice dónde conviene (ver abajo).
    - 🔍 abre la búsqueda de ese producto en la web del súper elegido arriba.
    - Podés anotar el precio unitario de cada producto mientras armás el carrito.
    - **Copiar / Compartir** manda la lista ordenada por categoría (WhatsApp, notas, etc.).
@@ -29,6 +33,24 @@ y guarda todo en el dispositivo, sin servidores ni cuentas.
 | Productos que van juntos | *"Solés llevar también"*: si agregás fideos y casi siempre llevás salsa, te la recuerda. |
 | Correcciones de categoría | Aprende las palabras: si ponés "Tofu firme" en Congelados, "Tofu ahumado" también va ahí. |
 | Renombrar / unir productos | Recuerda los nombres viejos como alias, así un pedido pegado los reconoce. |
+
+## Comparar precios
+
+`scripts/compare-prices.js` consulta el buscador público de cada súper (tiendas VTEX: Vea, ModoMarket,
+Carrefour y la mayoría de los súper argentinos online) y para cada producto:
+
+- busca primero **el mismo artículo que ya compraste** (marca, tamaño y variante; descarta "sin alcohol",
+  "light", etc.); si no está, el más barato de ese tipo y tamaño;
+- ajusta packs (4 jabones con packs de 3 = 2 packs) y aplica promos por cantidad (2da al 70%, 3x2);
+- no aplica descuentos con tarjeta ni envío; carne y verdura por kg dependen de la sucursal.
+
+```bash
+node scripts/compare-prices.js pedido.json > resultado.json
+```
+
+En la página publicada en claude.ai, el botón **Comparar** guarda la lista en la base de datos de la página
+y dispara una tarea de Claude ("Compras Super: comparar precios") que corre este script y deja el resultado;
+la página lo muestra solo, en 1–3 minutos. El navegador no puede consultar las webs de los súper directamente.
 
 ## Correrlo
 
