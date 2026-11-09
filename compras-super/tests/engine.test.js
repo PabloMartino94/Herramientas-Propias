@@ -228,3 +228,28 @@ test('un hueco largo sin registrar no arruina el intervalo', () => {
   assert.ok(st.interval > 25 && st.interval < 35, `fue ${st.interval}`);
   assert.equal(st.skipped, 1);
 });
+
+test('repaso: todo lo comprado antes, sin lo que está en la lista ni lo descartado', () => {
+  const s = E.createState();
+  E.recordTrip(s, [{ name: 'Yerba' }, { name: 'Pan' }, { name: 'Café' }], { t: T0 });
+  E.recordTrip(s, [{ name: 'Yerba' }], { t: T0 + 10 * DAY });
+  E.addToList(s, 'Pan');
+  E.hideFromReview(s, E.findItem(s, 'cafe').id);
+  const r = E.reviewItems(s, T0 + 25 * DAY).map((x) => x.item.name);
+  assert.deepEqual(r, ['Yerba']);
+  E.recordTrip(s, [{ name: 'Sal' }], { t: T0 + 26 * DAY });
+  assert.ok(E.reviewItems(s, T0 + 27 * DAY).some((x) => x.item.name === 'Café'), 'vuelve tras la compra');
+});
+
+test('arma el pedido para el comparador con los nombres originales', () => {
+  const s = E.createState();
+  const it = E.getOrCreateItem(s, 'Coca Cola');
+  E.recordTrip(s, [{ itemId: it.id, alias: 'Coca Cola X 2.25 Lt', qty: 2 }], { t: T0 });
+  E.addToList(s, 'Coca Cola');
+  E.addToList(s, 'Carne molida (kg)', { qty: 1.5 });
+  const req = E.comparisonRequest(s);
+  assert.deepEqual(req.items[0].queries, ['Coca Cola X 2.25 Lt']);
+  assert.equal(req.items[0].qty, 2);
+  assert.equal(req.items[1].unit, 'kg');
+  assert.equal(req.items[1].name, 'Carne molida');
+});

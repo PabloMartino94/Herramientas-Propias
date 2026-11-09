@@ -25,7 +25,7 @@
     <section id="view-lista" class="view active">
       <form id="addForm" class="add" autocomplete="off">
         <div class="add-wrap">
-          <input id="addInput" type="text" placeholder="Agregar… (ej: 2 leche)" aria-label="Agregar producto" enterkeyhint="done">
+          <input id="addInput" type="text" placeholder="Agregar… (ej: leche, pan, 2 yerba)" aria-label="Agregar producto" enterkeyhint="done">
           <ul id="acList" class="ac" role="listbox" hidden></ul>
         </div>
         <button type="submit" class="btn primary">Agregar</button>
@@ -35,12 +35,15 @@
 
       <div id="listWrap"></div>
 
+      <div id="compareWrap"></div>
+
       <div id="listFooter" class="footer-bar" hidden>
         <div class="total"><span id="totalLabel"></span><small id="totalMissing"></small></div>
         <div class="actions">
+          <button id="btnCompare" class="btn" title="Comparar precios en Vea, ModoMarket y Carrefour">Comparar</button>
           <button id="btnCopy" class="btn">Copiar</button>
           <a id="btnShare" class="btn" href="#" target="_blank" rel="noopener">WhatsApp</a>
-          <button id="btnCheckout" class="btn primary">Terminar compra</button>
+          <button id="btnCheckout" class="btn primary" title="Registrar la compra">Terminé</button>
         </div>
       </div>
     </section>

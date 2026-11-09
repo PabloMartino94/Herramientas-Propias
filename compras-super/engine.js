@@ -105,6 +105,7 @@
       stores: defaultStores(),
       currentStore: 'vea',
       settings: { suggestThreshold: 0.85 },
+      reviewHidden: {}, // productos que descartaste del repaso hasta la próxima compra
     };
   }
 
@@ -123,6 +124,7 @@
     const st = Object.assign(base, raw);
     st.settings = Object.assign(createState().settings, raw.settings || {});
     if (!Array.isArray(st.stores) || !st.stores.length) st.stores = defaultStores();
+    if (!st.reviewHidden || typeof st.reviewHidden !== 'object') st.reviewHidden = {};
     st.version = SCHEMA_VERSION;
     return st;
   }
@@ -199,7 +201,10 @@
   function addAlias(state, itemId, name) {
     const it = state.items[itemId];
     const n = normalize(name);
-    if (!it || !n || n === it.key || it.aliases.includes(n)) return;
+    if (!it || !n) return;
+    // Nombre original (con puntos y comas: "2.25 Lt") para buscarlo tal cual en las webs.
+    it.raw = (it.raw || []).filter((r) => normalize(r) !== n).concat(String(name).trim()).slice(-6);
+    if (n === it.key || it.aliases.includes(n)) return;
     it.aliases.push(n);
   }
 
@@ -399,6 +404,31 @@
     return out.sort((a, b) => b.score - a.score);
   }
 
+  // Todo lo que compraste antes y no está en la lista, para sumarlo con un toque o descartarlo.
+  // Primero lo que según tu ritmo ya debería tocar, después lo que más comprás.
+  function reviewItems(state, now = Date.now(), exclude = new Set()) {
+    const inList = new Set(state.list.map((l) => l.itemId));
+    const hidden = state.reviewHidden || {};
+    const out = [];
+    for (const id in state.items) {
+      const it = state.items[id];
+      if (!it.purchases.length || inList.has(id) || hidden[id] || exclude.has(id)) continue;
+      const st = intervalStats(it);
+      const last = it.purchases[it.purchases.length - 1].t;
+      const days = Math.round((now - last) / DAY);
+      const ratio = st ? days / st.interval : 0;
+      const due = ratio >= 0.7 ? Math.min(ratio, 3) : 0;
+      out.push({ item: it, days, interval: st ? Math.round(st.interval) : null, qty: typicalQty(it),
+        score: due * 2 + Math.log1p(it.purchases.length) });
+    }
+    return out.sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
+  }
+
+  function hideFromReview(state, itemId) {
+    state.reviewHidden = state.reviewHidden || {};
+    state.reviewHidden[itemId] = true;
+  }
+
   // El usuario dice "no ahora": no lo necesitaba → el intervalo real es más largo.
   function dismissSuggestion(state, itemId, now = Date.now()) {
     const it = state.items[itemId];
@@ -513,6 +543,7 @@
       }
     }
     const trip = { id: uid(), t, store, source, ref, items: ids.length, total };
+    state.reviewHidden = {};
     state.trips.push(trip);
     state.trips.sort((a, b) => a.t - b.t);
     return trip;
@@ -665,6 +696,19 @@
     return groups;
   }
 
+  // Pedido para el comparador de precios (scripts/compare-prices.js).
+  // queries: los nombres con que lo compraste, del más reciente al más viejo.
+  function comparisonRequest(state, entries = state.list) {
+    return {
+      items: entries.map((l) => {
+        const it = state.items[l.itemId];
+        if (!it) return null;
+        const kg = /\(kg\)|\bkg\b/i.test(it.name) || !Number.isInteger(l.qty);
+        return { id: it.id, name: it.name.replace(/\s*\(kg\)/i, ''), qty: l.qty || 1, unit: kg ? 'kg' : 'u', queries: [...(it.raw && it.raw.length ? it.raw : it.aliases)].reverse().slice(0, 3) };
+      }).filter(Boolean),
+    };
+  }
+
   function searchUrl(store, item) {
     if (!store || !store.searchUrl) return null;
     return store.searchUrl.split('{q}').join(encodeURIComponent(item.name));
@@ -675,9 +719,9 @@
     findItem, getOrCreateItem, renameItem, mergeItems, deleteItem,
     inferCategory, setCategory, completions,
     addToList, removeFromList, typicalQty,
-    intervalStats, predictions, dismissSuggestion,
+    intervalStats, predictions, dismissSuggestion, reviewItems, hideFromReview,
     comboSuggestions, priceInfo, estimatePrice, estimateTotal,
-    recordTrip, checkout, parseReceipt, parseOrderMeta, cleanName, addAlias, bestMatches, listAsText, groupList, searchUrl,
+    recordTrip, checkout, parseReceipt, parseOrderMeta, cleanName, addAlias, bestMatches, listAsText, groupList, searchUrl, comparisonRequest,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

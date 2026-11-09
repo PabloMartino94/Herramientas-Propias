@@ -157,6 +157,12 @@ label > input, label > select { display: block; width: 100%; margin-top: .2rem; 
   background: var(--card); border-top: 1px solid var(--line);
   padding-block: .5rem; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap;
 }
+.footer-bar .actions { display: grid; grid-template-columns: repeat(4, auto); gap: .35rem; }
+.footer-bar .actions .btn { justify-content: center; padding: .5rem .6rem; }
+@media (max-width: 420px) {
+  .footer-bar .actions { grid-template-columns: repeat(4, 1fr); width: 100%; }
+  .footer-bar .actions .btn { font-size: .85rem; padding: .5rem .3rem; }
+}
 .footer-bar .total { font-weight: 600; font-variant-numeric: tabular-nums; }
 .footer-bar .total small { display: block; font-weight: 400; color: var(--muted); font-size: .75rem; }
 
@@ -170,6 +176,26 @@ label > input, label > select { display: block; width: 100%; margin-top: .2rem; 
 .pv-name select { font-size: .8rem; padding: .2rem .4rem; }
 .pv-name select.new { border-color: var(--accent); color: var(--accent); }
 .pv-name select.known { color: var(--muted); }
+.card .more { margin-top: .5rem; width: 100%; justify-content: center; }
+.card h4 .hint { margin: 0; font-weight: 400; }
+.compare h4 { align-items: baseline; flex-wrap: wrap; }
+.store-total { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }
+.store-total .why { display: block; color: var(--muted); font-size: .8rem; }
+.store-total .amount { font-weight: 600; font-size: 1.05rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.store-total .amount small { display: block; font-weight: 400; font-size: .75rem; color: var(--warn); }
+.store-total.best .amount { color: var(--accent); }
+.table-wrap { overflow-x: auto; margin: .6rem -.2rem 0; }
+table.cmp { border-collapse: collapse; width: 100%; min-width: 30rem; font-size: .85rem; }
+table.cmp th, table.cmp td { text-align: left; vertical-align: top; padding: .4rem .35rem; border-top: 1px solid var(--line); }
+table.cmp thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: .78rem; }
+table.cmp th small, table.cmp td small { display: block; color: var(--muted); font-weight: 400; font-size: .72rem; line-height: 1.25; max-width: 11rem; }
+table.cmp td a { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+table.cmp td.cheap a { color: var(--accent); }
+table.cmp td.na { color: var(--muted); }
+.warn-text { color: var(--warn); margin: 0; }
+.spinner { width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); display: inline-block; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 details.card summary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
 details.card summary .hint { margin: 0; }
 .preview-row input[type="text"], .preview-row input[type="number"] { width: 100%; padding: .35rem .45rem; font-size: .88rem; }

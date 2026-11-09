@@ -61,6 +61,7 @@
     renderList();
     renderProducts();
     renderSettings();
+    renderCompare();
   }
 
   function renderStores() {
@@ -75,46 +76,49 @@
   }
 
   // ---------- sugerencias ----------
+  let reviewOpen = false;
+  function suggRow(it, why, qty, acts) {
+    return `<div class="sugg">
+      <span class="name">${esc(it.name)}${qty && qty !== 1 ? ` <small>×${fmtQty(qty)}</small>` : ''}<span class="why">${why}</span></span>
+      <button class="btn small primary" data-act="${acts[0]}" data-id="${it.id}" aria-label="Agregar ${esc(it.name)}">＋</button>
+      <button class="btn small ghost" data-act="${acts[1]}" data-id="${it.id}" aria-label="Descartar ${esc(it.name)}" title="No lo necesito">✕</button>
+    </div>`;
+  }
   function renderSuggestions() {
-    const all = E.predictions(state);
-    const preds = all.filter((p) => !p.stale).slice(0, 10);
-    const stale = all.filter((p) => p.stale);
+    const preds = E.predictions(state).filter((p) => !p.stale).slice(0, 8);
     const combos = E.comboSuggestions(state, 4);
+    const shown = new Set([...preds.map((p) => p.item.id), ...combos.map((c) => c.item.id)]);
+    const review = E.reviewItems(state, Date.now(), shown);
     let html = '';
     if (preds.length) {
       html += `<div class="card"><h4>Te puede estar faltando <button class="btn small" data-act="add-all">Agregar todo</button></h4>`;
       for (const p of preds) {
         const late = p.daysSince > p.interval ? ' · <b>atrasado</b>' : '';
-        html += `<div class="sugg">
-          <span class="name">${esc(p.item.name)}${p.qty !== 1 ? ` <small>×${fmtQty(p.qty)}</small>` : ''}
-            <span class="why">Lo comprás cada ~${daysText(p.interval)} · hace ${daysText(p.daysSince)}${late}</span></span>
-          <button class="btn small primary" data-act="add-pred" data-id="${p.item.id}">+</button>
-          <button class="btn small ghost" data-act="dismiss" data-id="${p.item.id}" title="No lo necesito ahora">No ahora</button>
-        </div>`;
+        html += suggRow(p.item, `Lo comprás cada ~${daysText(p.interval)} · hace ${daysText(p.daysSince)}${late}`, p.qty, ['add-pred', 'dismiss']);
       }
       html += '</div>';
-    }
-    if (stale.length) {
-      html += `<details class="card"${preds.length ? '' : ' open'}><summary><b>Lo que solías comprar</b> <span class="hint">${stale.length} productos sin registrar hace mucho</span></summary>
-        <p class="hint">Si los compraste en el súper sin anotarlos, no pasa nada: cuando registres la próxima compra se reacomoda solo.</p>`;
-      for (const p of stale.slice(0, 15)) {
-        html += `<div class="sugg">
-          <span class="name">${esc(p.item.name)}${p.qty !== 1 ? ` <small>×${fmtQty(p.qty)}</small>` : ''}
-            <span class="why">Cada ~${daysText(p.interval)} · ${p.item.purchases.length} compras registradas</span></span>
-          <button class="btn small primary" data-act="add-pred" data-id="${p.item.id}">+</button>
-          <button class="btn small ghost" data-act="dismiss" data-id="${p.item.id}" title="No lo necesito ahora">No ahora</button>
-        </div>`;
-      }
-      html += '</details>';
     }
     if (combos.length) {
       html += `<div class="card"><h4>Solés llevar también</h4>`;
       for (const c of combos) {
-        html += `<div class="sugg">
-          <span class="name">${esc(c.item.name)}<span class="why">con ${esc(c.with.name)} (${Math.round(Math.min(c.support, 1) * 100)}% de las veces)</span></span>
-          <button class="btn small primary" data-act="add-combo" data-id="${c.item.id}">+</button>
-        </div>`;
+        html += suggRow(c.item, `con ${esc(c.with.name)} (${Math.round(Math.min(c.support, 1) * 100)}% de las veces)`, null, ['add-combo', 'hide-review']);
       }
+      html += '</div>';
+    }
+    if (review.length) {
+      const limit = reviewOpen ? review.length : 8;
+      html += `<div class="card review"><h4>Lo que compraste antes <span class="hint">${review.length}</span></h4>
+        <p class="hint">Tocá ＋ para sumarlo o ✕ si esta vez no hace falta. Lo descartado vuelve a aparecer después de tu próxima compra.</p>`;
+      for (const r of review.slice(0, limit)) {
+        const why = [
+          r.interval ? `cada ~${daysText(r.interval)}` : `${r.item.purchases.length} ${r.item.purchases.length === 1 ? 'vez' : 'veces'}`,
+          `última hace ${daysText(r.days)}`,
+          esc(r.item.category),
+        ].join(' · ');
+        html += suggRow(r.item, why, r.qty, ['add-review', 'hide-review']);
+      }
+      if (review.length > limit) html += `<button class="btn small more" data-act="review-more">Ver los ${review.length - limit} restantes</button>`;
+      else if (reviewOpen && review.length > 8) html += `<button class="btn small more" data-act="review-less">Ver menos</button>`;
       html += '</div>';
     }
     $('#suggestions').innerHTML = html;
@@ -138,12 +142,12 @@
       for (const l of entries) {
         const it = state.items[l.itemId];
         const info = E.priceInfo(state, it);
-        const est = E.estimatePrice(state, it, state.currentStore);
+        const cmp = state.lastCompare && state.lastCompare.items && state.lastCompare.items[it.id];
+        const cmpPrice = cmp && cmp.prices && cmp.prices[state.currentStore];
+        const est = cmpPrice ? cmpPrice.price : E.estimatePrice(state, it, state.currentStore);
         let sub = '';
         if (info && info.cheapest && info.cheapest.store !== state.currentStore && est && info.cheapest.price < est * 0.95) {
           sub = `<small>Más barato en ${esc(storeName(info.cheapest.store))}: ${money(info.cheapest.price)}</small>`;
-        } else if (info && info.change > 0.1) {
-          sub = `<small>⚠️ subió ${Math.round(info.change * 100)}% la última vez</small>`;
         }
         const url = E.searchUrl(store, it);
         html += `<div class="item ${l.checked ? 'checked' : ''}" data-id="${it.id}">
@@ -167,6 +171,170 @@
     $('#listFooter').hidden = false;
   }
   function fmtQty(q) { return Number.isInteger(q) ? q : (+q).toFixed(2).replace(/\.?0+$/, ''); }
+
+  // ---------- comparar precios ----------
+  // La página no puede consultar las webs de los súper (el navegador lo bloquea). Guarda la lista en la
+  // base de datos de la página y dispara una tarea de Claude que corre scripts/compare-prices.js y deja
+  // el resultado en compare/result. Ver README.
+  const COMPARE_TRIGGER = 'trig_01SmhU6RsvVyMbjGHZDf2HY6';
+  const COMPARE_SERVER = 'Claude Code Remote';
+  let db = null;
+  let mcp = null;
+  let capsChecked = false;
+  let comparePending = null; // { id, at, count }
+  let compareError = '';
+  let compareOpen = false;
+
+  async function initCapabilities() {
+    const use = window.claude && typeof window.claude.use === 'function' ? window.claude.use.bind(window.claude) : null;
+    if (use) {
+      [db, mcp] = await Promise.all([use('db').catch(() => null), use('mcp').catch(() => null)]);
+    }
+    capsChecked = true;
+    if (db) {
+      db.doc('compare/result').onSnapshot((snap) => {
+        if (!snap.exists) return;
+        const r = snap.data();
+        if (!r || !r.requestId) return;
+        if (comparePending && r.requestId === comparePending.id) comparePending = null;
+        if (!state.lastCompare || state.lastCompare.requestId !== r.requestId) {
+          state.lastCompare = JSON.parse(JSON.stringify(r));
+          if (r.error) compareError = r.error;
+          save();
+        }
+        renderCompare();
+      }, () => {});
+      // ¿Quedó una comparación en curso de antes de recargar?
+      db.doc('compare/request').get().then((snap) => {
+        const q = snap.exists ? snap.data() : null;
+        const done = state.lastCompare && state.lastCompare.requestId;
+        if (q && q.id && q.id !== done && Date.now() - Date.parse(q.at) < 10 * 60 * 1000) {
+          comparePending = { id: q.id, at: Date.parse(q.at), count: (q.items || []).length };
+          renderCompare();
+        }
+      }).catch(() => {});
+    }
+    renderCompare();
+  }
+
+  async function startCompare() {
+    const req = E.comparisonRequest(state);
+    if (!req.items.length) { toast('Agregá productos a la lista primero'); return; }
+    compareError = '';
+    compareOpen = true;
+    if (!db || !mcp) {
+      compareError = capsChecked
+        ? 'La comparación funciona abriendo esta página desde claude.ai (necesita permiso para usar la base de datos y tus tareas de Claude).'
+        : 'Un segundo, todavía estoy conectando…';
+      renderCompare();
+      return;
+    }
+    const id = 'c' + Date.now().toString(36);
+    comparePending = { id, at: Date.now(), count: req.items.length };
+    renderCompare();
+    $('#compareWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    try {
+      await db.doc('compare/request').set({ id, at: new Date().toISOString(), items: req.items });
+    } catch (e) {
+      comparePending = null;
+      compareError = 'No pude guardar la lista para comparar. Probá de nuevo en un rato.';
+      renderCompare();
+      return;
+    }
+    try {
+      await mcp.callTool(COMPARE_SERVER, 'fire_trigger', { trigger_id: COMPARE_TRIGGER, text: `Pedido de comparación ${id}` });
+    } catch (e) {
+      comparePending = null;
+      const code = e && e.code;
+      compareError = {
+        approval_required: 'Para comparar, la página necesita tu permiso para iniciar la tarea de Claude. Tocá “Comparar precios” de nuevo y aceptá.',
+        not_in_manifest: 'No diste permiso a la página para iniciar tareas de Claude. Podés habilitarlo desde el menú de permisos de la página.',
+        server_not_connected: 'Tu cuenta no tiene disponible el conector “Claude Code Remote”, que es el que inicia la comparación.',
+        needs_reauth: 'Hay que volver a conectar “Claude Code Remote” en claude.ai → Configuración → Conectores.',
+        blocked_by_policy: 'Tu organización no permite iniciar tareas de Claude desde una página.',
+        tool_error: 'Claude no pudo iniciar la comparación (puede que la tarea se haya borrado o pausado).',
+      }[code] || 'No pude iniciar la comparación. Probá de nuevo en un rato.';
+    }
+    renderCompare();
+  }
+
+  function timeAgo(t) {
+    const m = Math.round((Date.now() - t) / 60000);
+    if (m < 1) return 'recién';
+    if (m < 60) return `hace ${m} min`;
+    const h = Math.round(m / 60);
+    if (h < 24) return `hace ${h} h`;
+    return `hace ${daysText(Math.round(h / 24))}`;
+  }
+
+  function renderCompare() {
+    const el = $('#compareWrap');
+    const r = state.lastCompare;
+    let html = '';
+    if (comparePending) {
+      const slow = Date.now() - comparePending.at > 6 * 60 * 1000;
+      html += `<div class="card compare pending" role="status">
+        <h4><span class="spinner" aria-hidden="true"></span> Comparando ${comparePending.count} productos en Vea, ModoMarket y Carrefour…</h4>
+        <p class="hint">${slow ? 'Está tardando más de lo normal. Si no aparece en unos minutos, probá de nuevo.' : 'Suele tardar entre 1 y 3 minutos. Podés seguir usando la app; el resultado aparece acá solo.'}</p>
+      </div>`;
+    }
+    if (compareError) html += `<div class="card compare"><p class="warn-text">${esc(compareError)}</p></div>`;
+    if (r && !r.error && r.stores) {
+      const stores = Object.values(r.stores);
+      const total = Object.keys(r.items || {}).length;
+      const listIds = new Set(state.list.map((l) => l.itemId));
+      const resIds = Object.keys(r.items || {});
+      const stale = resIds.length !== listIds.size || resIds.some((id) => !listIds.has(id)) ||
+        state.list.some((l) => r.items[l.itemId] && r.items[l.itemId].qty !== l.qty);
+      const ranked = [...stores].sort((a, b) => (a.commonTotal || Infinity) - (b.commonTotal || Infinity));
+      const best = ranked[0];
+      const rows = ranked.map((s) => {
+        const diff = s.commonTotal - best.commonTotal;
+        return `<div class="store-total ${s === best ? 'best' : ''}">
+          <div><b>${esc(s.name)}</b>${s === best ? ' <span class="badge">más barato</span>' : ''}
+            <span class="why">${s.found} de ${total} productos${s.missing.length ? ' · no encontré: ' + esc(s.missing.join(', ')) : ''}</span></div>
+          <div class="amount">${money(s.commonTotal)}${s !== best && diff > 0 ? `<small>+${money(diff)}</small>` : ''}</div>
+        </div>`;
+      }).join('');
+      const detail = resIds.map((id) => {
+        const it = r.items[id];
+        const cells = stores.map((s) => {
+          const p = it.prices[s.id];
+          if (!p) return `<td class="na">—</td>`;
+          const isBest = it.cheapest === s.id;
+          return `<td class="${isBest ? 'cheap' : ''}"><a href="${esc(p.link)}" target="_blank" rel="noopener" title="${esc(p.product)}">${money(p.subtotal)}</a>
+            <small>${esc(p.product)}${p.buyQty > 1 ? ` · ${p.buyQty} u.` : ''}${p.promoApplied ? ` · <b>${esc(p.promoApplied)}</b>` : ''}${p.match !== 'mismo producto' ? ' · similar' : ''}</small></td>`;
+        }).join('');
+        return `<tr><th scope="row">${esc(it.name)}<small>×${fmtQty(it.qty)}${it.unit === 'kg' ? ' kg' : ''}</small></th>${cells}</tr>`;
+      }).join('');
+      html += `<div class="card compare">
+        <h4>Dónde conviene comprar <span class="hint">${timeAgo(Date.parse(r.at))}${stale ? ' · la lista cambió' : ''}</span></h4>
+        <p class="hint">Total de los ${r.commonCount} productos que están en los tres súper.</p>
+        ${rows}
+        <p class="hint">Comprando cada cosa donde está más barata: <b>${money(r.mixedTotal)}</b> (en varios pedidos).</p>
+        <div class="actions wrap">
+          ${best && best.id !== state.currentStore ? `<button class="btn primary small" data-act="use-store" data-id="${esc(best.id)}">Comprar en ${esc(best.name)}</button>` : ''}
+          ${stale ? '<button class="btn small" data-act="recompare">Comparar de nuevo</button>' : ''}
+          <button class="btn small" data-act="toggle-detail">${compareOpen ? 'Ocultar detalle' : 'Ver producto por producto'}</button>
+        </div>
+        ${compareOpen ? `<div class="table-wrap"><table class="cmp"><thead><tr><th></th>${stores.map((s) => `<th scope="col">${esc(s.name)}</th>`).join('')}</tr></thead><tbody>${detail}</tbody></table></div>
+        <p class="hint">Precios publicados hoy en cada web, con promos por cantidad (2da al 70%, 3x2). No incluye descuentos con tarjeta ni envío. Carne y verdura por kg dependen de la sucursal. Tocá un precio para abrir el producto.</p>` : ''}
+      </div>`;
+    } else if (r && r.error && !comparePending && !compareError) {
+      html += `<div class="card compare"><p class="warn-text">La última comparación falló: ${esc(r.error)}</p></div>`;
+    }
+    el.innerHTML = html;
+  }
+
+  $('#btnCompare').addEventListener('click', startCompare);
+  $('#compareWrap').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'toggle-detail') { compareOpen = !compareOpen; renderCompare(); }
+    if (b.dataset.act === 'recompare') startCompare();
+    if (b.dataset.act === 'use-store') { state.currentStore = b.dataset.id; commit(); toast(`Súper elegido: ${storeName(b.dataset.id)}`); }
+  });
+  setInterval(() => { if (comparePending) renderCompare(); }, 30000);
 
   // ---------- productos ----------
   function renderProducts() {
@@ -229,8 +397,25 @@
     const r = E.parseReceipt(v)[0];
     return r ? { name: r.name, qty: r.qty !== 1 ? r.qty : null } : { name: v.trim(), qty: null };
   }
+  // Acepta varios a la vez: "leche, pan, 2 yerba" o uno por renglón.
   function addFromInput(nameOverride) {
-    const parsed = parseInput($('#addInput').value);
+    const raw = $('#addInput').value;
+    if (!nameOverride && /[,;\n]/.test(raw)) {
+      const parts = raw.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+      for (const part of parts) {
+        const p = parseInput(part);
+        if (!p) continue;
+        const known = E.completions(state, p.name, 1)[0];
+        const exact = E.findItem(state, p.name);
+        E.addToList(state, exact ? exact.name : known && E.normalize(known.name).startsWith(E.normalize(p.name)) ? known.name : p.name, { qty: p.qty });
+      }
+      $('#addInput').value = '';
+      $('#acList').hidden = true;
+      commit();
+      toast(`${parts.length} productos agregados`);
+      return;
+    }
+    const parsed = parseInput(raw);
     if (!parsed && !nameOverride) return;
     const name = nameOverride || parsed.name;
     E.addToList(state, name, { qty: parsed && parsed.qty });
@@ -339,8 +524,15 @@
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const id = b.dataset.id;
-    if (b.dataset.act === 'add-pred' || b.dataset.act === 'add-combo') {
-      E.addToList(state, state.items[id].name, { source: b.dataset.act === 'add-pred' ? 'prediccion' : 'combo' });
+    if (b.dataset.act === 'review-more' || b.dataset.act === 'review-less') {
+      reviewOpen = b.dataset.act === 'review-more';
+      renderSuggestions();
+      return;
+    }
+    if (b.dataset.act === 'add-pred' || b.dataset.act === 'add-combo' || b.dataset.act === 'add-review') {
+      E.addToList(state, state.items[id].name, { source: { 'add-pred': 'prediccion', 'add-combo': 'combo', 'add-review': 'repaso' }[b.dataset.act] });
+    } else if (b.dataset.act === 'hide-review') {
+      E.hideFromReview(state, id);
     } else if (b.dataset.act === 'dismiss') {
       E.dismissSuggestion(state, id);
       toast('Entendido, lo voy a sugerir con menos frecuencia');
@@ -567,4 +759,5 @@
   }
 
   render();
+  initCapabilities();
 })();
