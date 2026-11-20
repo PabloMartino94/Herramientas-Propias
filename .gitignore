@@ -1,0 +1,10 @@
+.env
+.agent_ids.json
+__pycache__/
+*.pyc
+.venv/
+media/*
+!media/.gitkeep
+salidas/
+memoria_marketing.md
+registro_acciones.jsonl
