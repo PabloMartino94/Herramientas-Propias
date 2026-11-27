@@ -295,3 +295,29 @@ test('reconoce en un ticket productos que ya tenés con otro nombre', () => {
   assert.equal(top('Pan para hamburguesas artesano Bimbo x4'), 'Pan de hamburguesa');
   assert.equal(top('Pan de mesa lacteado Carrefour 600 g'), 'Pan lactal');
 });
+
+test('suma una compra cargada desde afuera, una sola vez, sobre los productos que ya tenés', () => {
+  const s = E.createState();
+  const sab = E.getOrCreateItem(s, 'Saborizador en polvo');
+  E.recordTrip(s, [{ itemId: sab.id, qty: 1 }], { t: T0 });
+  const imp = { id: 'carrefour-1', ref: 'carrefour-1', store: 'carrefour', date: new Date(T0 + 30 * DAY).toISOString(), items: [
+    { name: 'Sabor en polvo (sobres)', alias: 'Saborizador finas hierbas Alicante sobre x4', qty: 1, price: 1550 },
+    { name: 'Sabor en polvo (sobres)', alias: 'Saborizador panceta hierba Alicante sobre x4', qty: 1, price: 1550 },
+    { name: 'Cerveza Andes lata 710', alias: 'Cerveza blanca Andes lata 710 cc', qty: 2, price: 2463.5 },
+  ] };
+  const trip = E.applyImport(s, imp);
+  assert.equal(trip.items, 2);
+  assert.equal(sab.purchases.length, 2, 'se sumó al producto que ya tenía');
+  assert.equal(sab.purchases[1].qty, 2);
+  assert.equal(E.findItem(s, 'Cerveza Andes lata 710').purchases[0].store, 'carrefour');
+  assert.ok(E.applyImport(s, imp).duplicate, 'no se carga dos veces');
+  assert.deepEqual(E.lastTripItems(s).map((i) => i.name).sort(), ['Cerveza Andes lata 710', 'Saborizador en polvo']);
+});
+
+test('dos compras separadas por meses no inventan un ritmo', () => {
+  const s = E.createState();
+  E.recordTrip(s, [{ name: 'Pan de hamburguesa' }], { t: T0 });
+  E.recordTrip(s, [{ name: 'Pan de hamburguesa' }], { t: T0 + 300 * DAY });
+  assert.equal(E.intervalStats(E.findItem(s, 'pan de hamburguesa')), null);
+  assert.equal(E.reviewItems(s, T0 + 320 * DAY).length, 1, 'igual se ofrece en el repaso');
+});

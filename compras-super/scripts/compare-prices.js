@@ -83,7 +83,7 @@ function packCount(s) {
 }
 // Mismo producto, distintos nombres según el súper (igual que en engine.js).
 const SYNONYM_GROUPS = [
-  ['caldo en polvo', 'sabor en polvo', 'saborizador', 'mix de sabor'],
+  ['caldo en polvo', 'sabor en polvo', 'saborizador en polvo', 'saborizador', 'mix de sabor'],
   ['caldo en cubos', 'caldo cubos'],
   ['molida', 'picada'],
   ['pure de tomate', 'pulpa de tomate', 'tomate triturado', 'pure tomate', 'pulpa tomate'],

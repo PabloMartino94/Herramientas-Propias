@@ -177,6 +177,7 @@ label > input, label > select { display: block; width: 100%; margin-top: .2rem; 
 .pv-name select.new { border-color: var(--accent); color: var(--accent); }
 .pv-name select.known { color: var(--muted); }
 .card .more { margin-top: .5rem; width: 100%; justify-content: center; }
+.card .more.repeat { margin: 0 0 .6rem; border-color: var(--accent); color: var(--accent); }
 .card h4 .hint { margin: 0; font-weight: 400; }
 .compare h4 { align-items: baseline; flex-wrap: wrap; }
 .store-total { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .55rem 0; border-top: 1px solid var(--line); }

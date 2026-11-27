@@ -107,7 +107,9 @@
     }
     if (review.length) {
       const limit = reviewOpen ? review.length : 8;
+      const lastItems = E.lastTripItems(state);
       html += `<div class="card review"><h4>Lo que compraste antes <span class="hint">${review.length}</span></h4>
+        ${lastItems.length > 2 ? `<button class="btn small more repeat" data-act="repeat-last">Repetir la última compra (${lastItems.length} productos)</button>` : ''}
         <p class="hint">Tocá ＋ para sumarlo o ✕ si esta vez no hace falta. Lo descartado vuelve a aparecer después de tu próxima compra.</p>`;
       for (const r of review.slice(0, limit)) {
         const why = [
@@ -192,6 +194,17 @@
     }
     capsChecked = true;
     if (db) {
+      // Compras que te cargó Claude (por ejemplo desde la foto de un ticket): se suman una sola vez.
+      db.collection('imports').get().then((snap) => {
+        const added = [];
+        for (const d of snap.docs) {
+          const imp = d.data();
+          if (!imp || state.appliedImports[d.id]) continue;
+          const trip = E.applyImport(state, { ...imp, id: d.id });
+          if (trip && !trip.duplicate) added.push(`${storeName(trip.store)} del ${new Date(trip.t).toLocaleDateString('es-AR')} (${trip.items} productos)`);
+        }
+        if (added.length) { commit(); toast(`Cargué tu compra en ${added.join(' y ')}`); }
+      }).catch(() => {});
       db.doc('compare/result').onSnapshot((snap) => {
         if (!snap.exists) return;
         const r = snap.data();
@@ -646,6 +659,13 @@
     const b = e.target.closest('[data-act]');
     if (!b) return;
     const id = b.dataset.id;
+    if (b.dataset.act === 'repeat-last') {
+      const items = E.lastTripItems(state);
+      for (const it of items) E.addToList(state, it.name, { source: 'repetir' });
+      commit();
+      toast(`${items.length} productos agregados. Sacá con ✕ lo que no necesites.`);
+      return;
+    }
     if (b.dataset.act === 'review-more' || b.dataset.act === 'review-less') {
       reviewOpen = b.dataset.act === 'review-more';
       renderSuggestions();

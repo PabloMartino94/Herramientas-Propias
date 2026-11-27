@@ -106,6 +106,7 @@
       currentStore: 'vea',
       settings: { suggestThreshold: 0.85 },
       reviewHidden: {}, // productos que descartaste del repaso hasta la próxima compra
+      appliedImports: {}, // compras que te cargó Claude y ya se sumaron a este dispositivo
     };
   }
 
@@ -125,6 +126,7 @@
     st.settings = Object.assign(createState().settings, raw.settings || {});
     if (!Array.isArray(st.stores) || !st.stores.length) st.stores = defaultStores();
     if (!st.reviewHidden || typeof st.reviewHidden !== 'object') st.reviewHidden = {};
+    if (!st.appliedImports || typeof st.appliedImports !== 'object') st.appliedImports = {};
     st.version = SCHEMA_VERSION;
     return st;
   }
@@ -211,7 +213,7 @@
   }
 
   // Palabras que no ayudan a reconocer un producto.
-  const NOISE = new Set(['con', 'sin', 'para', 'por', 'del', 'las', 'los', 'sabor', 'gr', 'grs', 'kg', 'ml', 'lt', 'lts', 'cc', 'un', 'unid', 'x', 'de', 'la', 'el', 'en', 'original', 'clasico', 'clasica', 'botella', 'doypack', 'repuesto', 'pack', 'granel', 'fresca', 'fresco']);
+  const NOISE = new Set(['con', 'sin', 'para', 'por', 'del', 'las', 'los', 'sabor', 'gr', 'grs', 'kg', 'ml', 'lt', 'lts', 'cc', 'un', 'unid', 'x', 'de', 'la', 'el', 'en', 'original', 'clasico', 'clasica', 'botella', 'doypack', 'repuesto', 'pack', 'granel', 'fresca', 'fresco', 'sobre', 'sobres', 'sob', 'uni', 'unidades']);
   // Palabras que identifican el producto, con los sinónimos llevados a una forma común
   // ("saborizador" = "sabor en polvo", "crema dental" = "pasta dental") y en singular.
   function sigWords(s) {
@@ -290,7 +292,7 @@
 
   // Mismo producto, distintos nombres según el súper o la costumbre. Cada grupo son formas de decir lo mismo.
   const SYNONYM_GROUPS = [
-    ['caldo en polvo', 'sabor en polvo', 'saborizador', 'mix de sabor', 'sobres de sabor', 'caldito en polvo'],
+    ['caldo en polvo', 'sabor en polvo', 'saborizador en polvo', 'saborizador', 'mix de sabor', 'sobres de sabor', 'caldito en polvo'],
     ['caldo en cubos', 'cubito', 'cubitos', 'caldo cubo'],
     ['carne molida', 'carne picada'],
     ['pure de tomate', 'pulpa de tomate', 'tomate triturado', 'pure tomate', 'pulpa tomate'],
@@ -433,6 +435,9 @@
     if (days.length < 2) return null;
     const gaps = [];
     for (let i = 1; i < days.length; i++) gaps.push((days[i] - days[i - 1]) / DAY);
+    // Dos compras separadas por meses no dicen "lo compro cada 300 días": seguramente hubo compras
+    // sin registrar. Sin más datos, no se inventa un ritmo (igual aparece en "Lo que compraste antes").
+    if (gaps.length === 1 && gaps[0] > 120) return null;
     // Huecos desproporcionados (más del triple de lo habitual) suelen ser compras que no se registraron
     // (ej. compraste en el súper físico sin anotarlo): no cuentan para el intervalo.
     let clean = gaps;
@@ -634,6 +639,42 @@
     return trip;
   }
 
+  // Una compra cargada desde afuera (por ejemplo, Claude a partir de una foto del ticket):
+  // { id, ref, store, date, items: [{ name, alias, qty, price }] }, price = unitario pagado.
+  // Cada línea se asocia a un producto que ya tenés (por nombre, por cómo vino o por sinónimos);
+  // si no hay ninguno, se crea con el nombre genérico y el original queda como alias.
+  function resolveItem(state, name, alias) {
+    const direct = findItem(state, name) || (alias && findItem(state, alias));
+    if (direct) return direct;
+    for (const n of [alias, name].filter(Boolean)) {
+      const m = bestMatches(state, n, 1)[0];
+      if (m && m.score >= 0.99) return m.item;
+    }
+    return getOrCreateItem(state, name);
+  }
+  function applyImport(state, imp) {
+    if (!imp || !Array.isArray(imp.items) || !imp.items.length) return null;
+    if (imp.id && state.appliedImports && state.appliedImports[imp.id]) return { duplicate: true, ref: imp.ref };
+    const t = imp.date ? Date.parse(imp.date) : Date.now();
+    const entries = imp.items.filter((x) => x && x.name).map((x) => {
+      const it = resolveItem(state, String(x.name), x.alias ? String(x.alias) : null);
+      return { itemId: it.id, alias: x.alias ? String(x.alias) : undefined, qty: +x.qty || 1, price: +x.price || null };
+    });
+    const trip = recordTrip(state, entries, { t: isNaN(t) ? Date.now() : t, store: imp.store || state.currentStore, source: imp.source || 'importado', ref: imp.ref || imp.id || null });
+    state.appliedImports = state.appliedImports || {};
+    if (imp.id) state.appliedImports[imp.id] = Date.now();
+    return trip;
+  }
+
+  // Los productos de la última compra registrada que no están en la lista.
+  function lastTripItems(state) {
+    let lastT = 0;
+    for (const id in state.items) for (const p of state.items[id].purchases) if (p.t > lastT) lastT = p.t;
+    if (!lastT) return [];
+    const inList = new Set(state.list.map((l) => l.itemId));
+    return Object.values(state.items).filter((it) => !inList.has(it.id) && it.purchases.some((p) => p.t === lastT));
+  }
+
   // Termina la compra de la lista: registra los tildados (o todos si no hay ninguno tildado).
   function checkout(state, opts = {}) {
     const checked = state.list.filter((l) => l.checked);
@@ -806,7 +847,7 @@
     addToList, removeFromList, typicalQty,
     intervalStats, predictions, dismissSuggestion, reviewItems, hideFromReview,
     comboSuggestions, priceInfo, estimatePrice, estimateTotal,
-    recordTrip, checkout, parseReceipt, parseOrderMeta, cleanName, addAlias, bestMatches, listAsText, groupList, searchUrl, comparisonRequest,
+    recordTrip, checkout, applyImport, lastTripItems, parseReceipt, parseOrderMeta, cleanName, addAlias, bestMatches, listAsText, groupList, searchUrl, comparisonRequest,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
