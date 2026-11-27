@@ -24,19 +24,31 @@ const DEFAULT_STORES = [
   { id: 'carrefour', name: 'Carrefour', base: 'https://www.carrefour.com.ar' },
 ];
 
-const NOISE = new Set(['con', 'sin', 'para', 'por', 'del', 'las', 'los', 'sabor', 'gr', 'grs', 'kg', 'ml', 'lt', 'lts', 'cc', 'un', 'unid', 'de', 'la', 'el', 'en', 'original', 'clasico', 'clasica', 'botella', 'doypack', 'repuesto', 'pack', 'granel', 'fresca', 'fresco', 'mate', 'x']);
+const NOISE = new Set(['con', 'sin', 'para', 'por', 'del', 'las', 'los', 'sabor', 'gr', 'grs', 'kg', 'ml', 'lt', 'lts', 'cc', 'un', 'unid', 'de', 'la', 'el', 'en', 'original', 'clasico', 'clasica', 'botella', 'doypack', 'repuesto', 'pack', 'granel', 'fresca', 'fresco', 'mate', 'x', 'sobre', 'sobres', 'sob', 'uni', 'unidades', 'tubo', 'pote', 'bolsa', 'brik', 'lata']);
 
 function normalize(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9., ]/g, ' ').replace(/\s+/g, ' ').trim();
 }
+// Lleva cada sinónimo a una forma común ("saborizador" y "sabor en polvo" → "caldo_en_polvo";
+// "albaca" → "albahaca") para reconocer el mismo producto aunque cada súper lo nombre distinto.
+function canonical(text) {
+  let n = ' ' + normalize(text).replace(/[.,]/g, ' ').replace(/\s+/g, ' ') + ' ';
+  for (const g of SYNONYM_GROUPS) {
+    const token = ' ' + g[0].replace(/ /g, '_') + ' ';
+    for (const term of [...g].sort((a, b) => b.length - a.length)) n = n.split(' ' + term + ' ').join(token);
+  }
+  return n.trim();
+}
+// Singular y plural cuentan igual ("hamburguesas" = "hamburguesa").
+const singular = (w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 function sigWords(s) {
-  return normalize(s).replace(/[.,]/g, ' ').split(' ').filter((w) => w.length >= 3 && !/\d/.test(w) && !NOISE.has(w));
+  return canonical(s).split(' ').filter((w) => w.length >= 3 && !/\d/.test(w) && !NOISE.has(w)).map(singular);
 }
 // Tamaños: "500 g", "x500g", "2,25 lt", "1 kg" → "500g", "2.25l", "1000g"
 function sizes(s) {
   const out = new Set();
-  const re = /(\d+(?:[.,]\d+)?)\s*(kg|k|gr|grs|g|ml|cc|lts|lt|l)\b/g;
+  const re = /(\d+(?:[.,]\d+)?)\s*(kg|k|gr|grs|g|ml|cc|lts|lt|l|mts|mt|m|metros)\b/g;
   let m;
   const n = normalize(s);
   while ((m = re.exec(n))) {
@@ -46,6 +58,7 @@ function sizes(s) {
     if (u === 'gr' || u === 'grs') u = 'g';
     if (u === 'lt' || u === 'lts' || u === 'l') { v *= 1000; u = 'ml'; }
     if (u === 'cc') u = 'ml';
+    if (u === 'mts' || u === 'mt' || u === 'metros') u = 'm';
     out.add(Math.round(v) + u);
   }
   return out;
@@ -62,7 +75,9 @@ function packCount(s) {
   const n = normalize(s).replace(/,/g, '.');
   if (/six\s*pack/.test(n)) return 6;
   const m = n.match(/multipack\s*x?\s*(\d+)/) || n.match(/\bpack\s*x?\s*(\d+)/) || n.match(/\bx\s*(\d+)\s*(?:un|u|uni|unid|unidades|sob|sobre|sobres|sobrecitos)\b/) ||
-    n.match(/\b(\d+)\s*(?:un|uni|unid|unidades|sob|sobres)\b/) || n.match(/\b(\d+)\s*x\s*\d+\s*(?:mt|mts|m)\b/);
+    n.match(/\b(\d+)\s*(?:un|uni|unid|unidades|sob|sobres)\b/) || n.match(/\b(\d+)\s*x\s*\d+\s*(?:mt|mts|m|g|gr|grs|ml|cc)\b/) ||
+    // "x3 50 paños": x seguido de un número que no es un tamaño (x 500 g, x 2.25 lt)
+    n.match(/\bx\s*(\d+)\b(?![.,]\d)(?!\s*(?:k|kg|g|gr|grs|ml|cc|l|lt|lts|mt|mts|m|metros)\b)/);
   const v = m ? parseInt(m[1], 10) : 1;
   return v > 0 && v <= 48 ? v : 1;
 }
@@ -71,12 +86,14 @@ const SYNONYM_GROUPS = [
   ['caldo en polvo', 'sabor en polvo', 'saborizador', 'mix de sabor'],
   ['caldo en cubos', 'caldo cubos'],
   ['molida', 'picada'],
-  ['pure de tomate', 'pulpa de tomate', 'tomate triturado'],
+  ['pure de tomate', 'pulpa de tomate', 'tomate triturado', 'pure tomate', 'pulpa tomate'],
   ['pasta dental', 'crema dental'],
   ['rollo de cocina', 'papel de cocina', 'rollos de cocina'],
   ['lavandina', 'cloro'],
   ['jabon en polvo', 'jabon para ropa'],
-  ['queso untable', 'queso crema'],
+  ['queso untable', 'queso crema', 'queso blanco'],
+  ['jabon', 'jabon de tocador', 'jabon en barra', 'jabon tocador'],
+  ['lacteado', 'lactal', 'lacteo'],
   ['desodorante', 'antitranspirante'],
   ['albahaca', 'albaca'],
   ['manteca', 'mantequilla'],
@@ -237,7 +254,8 @@ async function findInStore(store, item) {
       const pw = new Set(sigWords(r.name));
       // La frase tal cual ("sabor en polvo"), o todas las palabras importantes si son al menos dos
       // (con una sola, "polvo" traería jugo, cacao y leche en polvo).
-      const ok = pn.includes(phrase) || (words.length >= 2 && words.every((w) => pw.has(w)));
+      const sizeMatch = refSizes.size > 0 && [...sizes(r.name)].some((x) => refSizes.has(x));
+      const ok = pn.includes(phrase) || ((words.length >= 2 || sizeMatch) && words.length > 0 && words.every((w) => pw.has(w)));
       return ok && !variantPenalty(ref, r.name) && (item.unit !== 'kg' || r.offer.byKg);
     });
     // Si lo comprás en packs (4 sobres), preferir envases iguales antes que unidades sueltas o frascos.
@@ -249,7 +267,8 @@ async function findInStore(store, item) {
     const target = refSizes.size ? refSizes : new Set([modeSize(pool)].filter(Boolean));
     if (target.size) {
       const sized = pool.filter((r) => [...sizes(r.name)].some((x) => target.has(x)));
-      if (sized.length) pool = sized;
+      // Si sabés el tamaño que comprás, no comparar contra otro tamaño (papas de 40 g contra 140 g).
+      if (sized.length || refSizes.size) pool = sized;
     }
     if (!pool.length) continue;
     const best = pool.sort((a, b) => costFor(item, ref, a) - costFor(item, ref, b))[0];

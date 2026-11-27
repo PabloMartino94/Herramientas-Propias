@@ -284,3 +284,14 @@ test('una descripción propia ayuda a encontrar el producto pero no se busca en 
   assert.equal(req.items[0].name, 'Sabor en polvo');
   assert.ok(!req.items[0].queries.some((q) => /paquetitos/.test(q)));
 });
+
+test('reconoce en un ticket productos que ya tenés con otro nombre', () => {
+  const s = E.createState();
+  for (const n of ['Sabor en polvo (sobres)', 'Pasta dental', 'Queso untable', 'Pan de hamburguesa', 'Pan lactal']) E.getOrCreateItem(s, n);
+  const top = (n) => (E.bestMatches(s, n, 1)[0] || {}).item?.name;
+  assert.equal(top('Saborizador finas hierbas Alicante sobre x4'), 'Sabor en polvo (sobres)');
+  assert.equal(top('Crema dental Colgate maxima proteccion anticaries 180 g'), 'Pasta dental');
+  assert.equal(top('Queso crema clasico La Serenisima pote 290 g'), 'Queso untable');
+  assert.equal(top('Pan para hamburguesas artesano Bimbo x4'), 'Pan de hamburguesa');
+  assert.equal(top('Pan de mesa lacteado Carrefour 600 g'), 'Pan lactal');
+});

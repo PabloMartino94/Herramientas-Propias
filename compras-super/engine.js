@@ -212,8 +212,17 @@
 
   // Palabras que no ayudan a reconocer un producto.
   const NOISE = new Set(['con', 'sin', 'para', 'por', 'del', 'las', 'los', 'sabor', 'gr', 'grs', 'kg', 'ml', 'lt', 'lts', 'cc', 'un', 'unid', 'x', 'de', 'la', 'el', 'en', 'original', 'clasico', 'clasica', 'botella', 'doypack', 'repuesto', 'pack', 'granel', 'fresca', 'fresco']);
+  // Palabras que identifican el producto, con los sinónimos llevados a una forma común
+  // ("saborizador" = "sabor en polvo", "crema dental" = "pasta dental") y en singular.
   function sigWords(s) {
-    return normalize(s).split(' ').filter((w) => w.length >= 3 && !/\d/.test(w) && !NOISE.has(w));
+    let n = ' ' + normalize(s) + ' ';
+    for (const g of SYNONYM_GROUPS) {
+      const token = ' ' + g[0].replace(/ /g, '_') + ' ';
+      for (const term of [...g].sort((a, b) => b.length - a.length)) n = n.split(' ' + term + ' ').join(token);
+    }
+    return n.trim().split(' ')
+      .filter((w) => w.length >= 3 && !/\d/.test(w) && !NOISE.has(w))
+      .map((w) => (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
   }
 
   // Candidatos de productos conocidos para un nombre nuevo (ej. de un pedido).
@@ -284,12 +293,13 @@
     ['caldo en polvo', 'sabor en polvo', 'saborizador', 'mix de sabor', 'sobres de sabor', 'caldito en polvo'],
     ['caldo en cubos', 'cubito', 'cubitos', 'caldo cubo'],
     ['carne molida', 'carne picada'],
-    ['pure de tomate', 'pulpa de tomate', 'tomate triturado'],
+    ['pure de tomate', 'pulpa de tomate', 'tomate triturado', 'pure tomate', 'pulpa tomate'],
     ['pasta dental', 'crema dental', 'dentifrico'],
     ['rollo de cocina', 'papel de cocina', 'toalla de cocina', 'rollos de cocina'],
     ['lavandina', 'cloro', 'agua lavandina'],
     ['jabon en polvo', 'jabon para ropa', 'detergente para ropa'],
-    ['queso untable', 'queso crema'],
+    ['queso untable', 'queso crema', 'queso blanco'],
+    ['pan lactal', 'pan lacteado', 'pan de mesa lacteado', 'pan de mesa'],
     ['papel higienico', 'papel toilette'],
     ['desodorante', 'antitranspirante'],
     ['preservativo', 'preservativos', 'condon', 'profilactico'],
