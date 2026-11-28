@@ -30,9 +30,14 @@ class Config:
     presupuesto_diario_maximo: float
     presupuesto_sesion_usd: float
     investigacion_web: bool
+    gemini_api_key: str
+    modelo_imagen: str
+    modelo_video: str
+    limite_imagenes_sesion: int
     carpeta_media: Path
     carpeta_salidas: Path
     archivo_memoria: Path
+    archivo_marca: Path
     archivo_registro: Path
     archivo_ids: Path
 
@@ -55,9 +60,14 @@ def cargar() -> Config:
         presupuesto_diario_maximo=float(os.getenv("PRESUPUESTO_DIARIO_MAXIMO", "20")),
         presupuesto_sesion_usd=float(os.getenv("PRESUPUESTO_SESION_CLAUDE_USD", "5")),
         investigacion_web=_bool("HABILITAR_INVESTIGACION_WEB", False),
+        gemini_api_key=(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip(),
+        modelo_imagen=os.getenv("MODELO_IMAGEN", "gemini-nano-banana-2.1").strip(),
+        modelo_video=os.getenv("MODELO_VIDEO", "gemini-omni-1.2-flash").strip(),
+        limite_imagenes_sesion=int(os.getenv("LIMITE_IMAGENES_SESION", "20")),
         carpeta_media=RAIZ / "media",
         carpeta_salidas=RAIZ / "salidas",
         archivo_memoria=RAIZ / "memoria_marketing.md",
+        archivo_marca=RAIZ / "marca.md",
         archivo_registro=RAIZ / "registro_acciones.jsonl",
         archivo_ids=RAIZ / ".agent_ids.json",
     )

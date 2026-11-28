@@ -6,13 +6,15 @@ nunca sale de aquí. Las acciones que publican o gastan dinero piden tu aprobaci
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from .config import Config
-from .media import EXT_AUDIO, EXT_IMAGEN, EXT_VIDEO, crear_video_promocional, nombre_salida
+from .creativos import Creativos
+from .media import EXT_AUDIO, EXT_IMAGEN, EXT_VIDEO, crear_video_promocional, nombre_salida, unir_videos
 from .meta_api import MetaClient
 
 
@@ -59,6 +61,53 @@ DEFINICIONES: list[dict] = [
          "formato": {"type": "string", "enum": ["vertical", "cuadrado", "horizontal"]},
          "musica": {"type": "string", "description": "Archivo de audio en media/ (opcional, con derechos de uso)"},
      }, ["imagenes", "textos"])},
+    {"name": "analizar_sitio_web",
+     "description": "Lee el sitio web o tienda de la marca y devuelve textos, encabezados, colores frecuentes, logo "
+                    "e imágenes. Úsalo para construir el ADN de marca (como Pomelli) y luego guárdalo con "
+                    "guardar_adn_marca.",
+     "input_schema": _obj({"url": S}, ["url"])},
+    {"name": "guardar_adn_marca",
+     "description": "Guarda (reemplaza) el ADN de marca en marca.md: propuesta de valor, público, tono de voz, "
+                    "palabras a usar y a evitar, paleta de colores (hex), tipografías, estilo fotográfico, logo y "
+                    "reglas visuales. Todo contenido nuevo debe respetarlo.",
+     "input_schema": _obj({"contenido": {"type": "string", "description": "Markdown"}}, ["contenido"])},
+    {"name": "descargar_imagen",
+     "description": "Descarga una imagen desde una URL (p. ej. fotos de producto o el logo del sitio) a media/ "
+                    "para usarla como referencia o en publicaciones.",
+     "input_schema": _obj({"url": S, "nombre": {"type": "string", "description": "Nombre sin extensión"}}, ["url"])},
+    {"name": "generar_imagen_ia",
+     "description": "Crea una imagen con IA (Nano Banana de Google). Con 'referencias' (fotos reales del producto y/o "
+                    "logo en media/) la IA coloca EL producto real en escenas nuevas: lifestyle, fondos de estudio, "
+                    "estacionales, flat lay, piezas con oferta. Escribe la instrucción en detalle: escena, luz, "
+                    "encuadre, estilo, colores de marca y, si lleva texto, el texto exacto entre comillas. "
+                    "calidad: 'rapido' (por defecto), 'pro' (texto legible y piezas premium, más cara), 'economico'. "
+                    "Formatos: 4:5 feed, 9:16 historias/Reels, 1:1 carrusel/anuncios. Guarda en salidas/.",
+     "input_schema": _obj({"instruccion": S,
+                           "referencias": {"type": "array", "items": S, "description": "Archivos de media/ (máx. 6)"},
+                           "formato": {"type": "string", "enum": ["4:5", "1:1", "9:16", "16:9", "3:4", "4:3"]},
+                           "calidad": {"type": "string", "enum": ["rapido", "pro", "economico"]},
+                           "nombre": {"type": "string", "description": "Nombre corto del archivo"}},
+                          ["instruccion"])},
+    {"name": "generar_video_ia",
+     "description": "Crea un clip de video con IA (Gemini Omni Flash), de 3 a 15 s, con audio. Ideal: partir de una "
+                    "foto del producto (imagen_inicial) y describir el movimiento de cámara y la acción. Para un Reel "
+                    "más largo, genera 2-3 clips y únelos con unir_videos. Cuesta ~0,07-0,10 USD por segundo: "
+                    "REQUIERE APROBACIÓN.",
+     "input_schema": _obj({"instruccion": S,
+                           "imagen_inicial": {"type": "string", "description": "Archivo en media/ o salidas/"},
+                           "formato": {"type": "string", "enum": ["9:16", "16:9"]},
+                           "segundos": {"type": "integer", "description": "3 a 15 (por defecto 8)"},
+                           "resolucion": {"type": "string", "enum": ["720p", "1080p"]},
+                           "nombre": S},
+                          ["instruccion"])},
+    {"name": "unir_videos",
+     "description": "Une clips (IA o propios) en un solo video vertical/cuadrado, con música de fondo opcional y "
+                    "un texto de cierre (oferta/CTA) en los últimos 3 segundos. Guarda en salidas/.",
+     "input_schema": _obj({"videos": {"type": "array", "items": S},
+                           "formato": {"type": "string", "enum": ["vertical", "cuadrado", "horizontal"]},
+                           "musica": S, "texto_final": S,
+                           "volumen_original": {"type": "number", "description": "0 a 1; 0 silencia el audio de los clips"}},
+                          ["videos"])},
     {"name": "publicaciones_recientes",
      "description": "Últimas publicaciones de Facebook o Instagram con likes, comentarios y enlaces.",
      "input_schema": _obj({"red": {"type": "string", "enum": ["facebook", "instagram"]},
@@ -164,10 +213,11 @@ DEFINICIONES: list[dict] = [
 LECTURA = {"estado_cuentas", "listar_archivos_media", "leer_memoria", "publicaciones_recientes",
            "metricas_organicas", "metricas_anuncios", "listar_campanas", "buscar_intereses",
            "leer_comentarios_instagram", "consultar_graph_api"}
-LOCALES = {"guardar_memoria", "guardar_documento", "crear_video_promocional"}
+LOCALES = {"guardar_memoria", "guardar_documento", "crear_video_promocional", "analizar_sitio_web",
+           "guardar_adn_marca", "descargar_imagen", "generar_imagen_ia", "generar_video_ia", "unir_videos"}
 SIEMPRE_APROBAR = {"publicar_facebook", "publicar_facebook_video", "publicar_instagram_imagen",
                    "publicar_instagram_carrusel", "publicar_instagram_video", "responder_comentario_instagram",
-                   "cambiar_presupuesto"}
+                   "cambiar_presupuesto", "generar_video_ia"}
 
 
 def necesita_aprobacion(nombre: str, entrada: dict) -> bool:
@@ -180,6 +230,8 @@ class Herramientas:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.meta = MetaClient(cfg)
+        self.creativos = Creativos(cfg)
+        self.imagenes_generadas = 0
         self._mapa: dict[str, Callable[[dict], Any]] = {
             n: getattr(self, n) for n in (d["name"] for d in DEFINICIONES)}
 
@@ -222,8 +274,10 @@ class Herramientas:
         return {"media": listar(self.cfg.carpeta_media), "salidas": listar(self.cfg.carpeta_salidas)}
 
     def leer_memoria(self, _: dict):
-        f = self.cfg.archivo_memoria
-        return f.read_text(encoding="utf-8") if f.exists() else "(memoria vacía)"
+        f, m = self.cfg.archivo_memoria, self.cfg.archivo_marca
+        memoria = f.read_text(encoding="utf-8") if f.exists() else "(memoria vacía)"
+        marca = m.read_text(encoding="utf-8") if m.exists() else "(sin ADN de marca: créalo con analizar_sitio_web)"
+        return f"# ADN de marca\n{marca}\n\n# Memoria\n{memoria}"
 
     def publicaciones_recientes(self, e: dict):
         return self.meta.publicaciones_recientes(e["red"], int(e.get("limite") or 10))
@@ -271,6 +325,46 @@ class Herramientas:
         crear_video_promocional(imagenes, e.get("textos") or [], salida,
                                 segundos_por_imagen=float(e.get("segundos_por_imagen") or 2.5),
                                 formato=e.get("formato") or "vertical", musica=musica)
+        return {"archivo": salida.name, "ubicacion": f"salidas/{salida.name}"}
+
+    # ---------------------------------------------------------------- creativos IA
+    def analizar_sitio_web(self, e: dict):
+        return self.creativos.analizar_sitio(e["url"])
+
+    def guardar_adn_marca(self, e: dict):
+        self.cfg.archivo_marca.write_text(e["contenido"], encoding="utf-8")
+        return "ADN de marca guardado en marca.md"
+
+    def descargar_imagen(self, e: dict):
+        ruta = self.creativos.descargar_imagen(e["url"], self.cfg.carpeta_media, e.get("nombre"))
+        return {"archivo": ruta.name, "ubicacion": f"media/{ruta.name}"}
+
+    def generar_imagen_ia(self, e: dict):
+        if self.imagenes_generadas >= self.cfg.limite_imagenes_sesion:
+            raise ValueError(f"Se alcanzó el límite de {self.cfg.limite_imagenes_sesion} imágenes por sesión "
+                             f"(LIMITE_IMAGENES_SESION).")
+        refs = [self.meta._ruta_media(r) for r in (e.get("referencias") or [])[:6]]
+        salida = nombre_salida(self.cfg.carpeta_salidas, _nombre(e.get("nombre"), "imagen"), ".png")
+        self.creativos.generar_imagen(e["instruccion"], refs, e.get("formato") or "4:5",
+                                      e.get("calidad") or "rapido", salida)
+        self.imagenes_generadas += 1
+        return {"archivo": salida.name, "ubicacion": f"salidas/{salida.name}",
+                "nota": "Muéstrale el archivo al usuario antes de publicarlo."}
+
+    def generar_video_ia(self, e: dict):
+        inicial = self.meta._ruta_media(e["imagen_inicial"]) if e.get("imagen_inicial") else None
+        salida = nombre_salida(self.cfg.carpeta_salidas, _nombre(e.get("nombre"), "clip"), ".mp4")
+        self.creativos.generar_video(e["instruccion"], inicial, e.get("formato") or "9:16",
+                                     int(e.get("segundos") or 8), e.get("resolucion") or "720p", salida)
+        return {"archivo": salida.name, "ubicacion": f"salidas/{salida.name}"}
+
+    def unir_videos(self, e: dict):
+        videos = [self.meta._ruta_media(v) for v in e["videos"]]
+        musica = self.meta._ruta_media(e["musica"]) if e.get("musica") else None
+        salida = nombre_salida(self.cfg.carpeta_salidas, "reel", ".mp4")
+        unir_videos(videos, salida, formato=e.get("formato") or "vertical", musica=musica,
+                    texto_final=e.get("texto_final") or "",
+                    volumen_original=float(e["volumen_original"]) if e.get("volumen_original") is not None else 1.0)
         return {"archivo": salida.name, "ubicacion": f"salidas/{salida.name}"}
 
     # ---------------------------------------------------------------- escritura
@@ -327,3 +421,8 @@ class Herramientas:
 
     def cambiar_presupuesto(self, e: dict):
         return self.meta.cambiar_presupuesto(e["objeto_id"], float(e["presupuesto_diario"]))
+
+
+def _nombre(nombre: str | None, defecto: str) -> str:
+    limpio = re.sub(r"[^\w\-]+", "_", nombre or "").strip("_")[:40]
+    return limpio or defecto

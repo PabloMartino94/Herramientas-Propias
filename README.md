@@ -3,7 +3,9 @@
 Agente con IA (Claude) que hace de estratega de marketing digital para tu producto. Puede:
 
 - **Analizar** tu página de Facebook, tu cuenta de Instagram y el rendimiento de tus anuncios (alcance, CTR, CPC, ROAS…).
-- **Crear contenido**: copies, calendarios de publicaciones, guiones y **videos promocionales (Reels)** con tus fotos, texto superpuesto y música.
+- **Construir tu ADN de marca** (como Pomelli): lee tu sitio o tienda y define tono, colores, logo y estilo visual.
+- **Crear contenido con IA**: imágenes del producto real en escenas nuevas (lifestyle, estudio, ofertas, fechas especiales) en todos los formatos, y **clips de video con IA** que une en Reels con música y CTA.
+- **Redactar**: copies, calendarios de publicaciones y guiones; también arma Reels con tus fotos y texto superpuesto.
 - **Publicar** en Facebook (posts, fotos, videos, publicaciones programadas) e Instagram (fotos, carruseles, Reels, historias).
 - **Responder comentarios** de Instagram.
 - **Crear campañas publicitarias completas** (campaña, conjunto de anuncios con segmentación y anuncios con imagen o video), medirlas y optimizarlas.
@@ -20,6 +22,7 @@ Agente con IA (Claude) que hace de estratega de marketing digital para tu produc
 | **Tope de presupuesto** | `PRESUPUESTO_DIARIO_MAXIMO` bloquea cualquier presupuesto diario mayor. |
 | **Modo prueba** | Con `MODO_PRUEBA=true` (valor por defecto) todo se simula: ideal para probar. |
 | **Registro** | Cada acción queda registrada en `registro_acciones.jsonl`. |
+| **Tope de contenido IA** | `LIMITE_IMAGENES_SESION` limita las imágenes por sesión; cada video con IA pide aprobación. |
 | **Tope de gasto en IA** | `PRESUPUESTO_SESION_CLAUDE_USD` limita lo que cuesta cada sesión de Claude. |
 
 ## Cómo funciona
@@ -30,7 +33,8 @@ Agente con IA (Claude) que hace de estratega de marketing digital para tu produc
                          │   └──── pide herramienta ◄───┘
                          ▼
                Graph API / Marketing API de Meta (con tu token, solo desde tu PC)
-               ffmpeg (videos)
+               Google Gemini: Nano Banana (imágenes) y Omni Flash (video)
+               ffmpeg (edición de videos)
 ```
 
 El "cerebro" del agente corre en **Claude Managed Agents** (Anthropic aloja el ciclo del agente). Es un servicio en *beta*: se cobra por tokens y por tiempo de sesión, y el historial de las sesiones se conserva en tu cuenta de Anthropic hasta que lo borres.
@@ -64,7 +68,16 @@ Crea una clave en <https://platform.claude.com> y ponla en `ANTHROPIC_API_KEY`.
    - `META_AD_ACCOUNT_ID`: ID de la cuenta publicitaria (Administrador de anuncios).
    - `META_PIXEL_ID` (opcional): para optimizar campañas por compras.
 
-### 3. Crear el agente (una sola vez)
+### 3. Creación de contenido con IA (Google Gemini)
+1. Entra a <https://aistudio.google.com/apikey> con tu cuenta de Google y crea una API key.
+2. Activa la facturación en ese proyecto: la generación de imágenes y video no tiene nivel gratuito.
+3. Ponla en `GEMINI_API_KEY` en `.env`.
+
+Costos aproximados (Google, noviembre 2026): imagen Nano Banana 2.1 ≈ 0,03-0,05 USD; Nano Banana Pro ≈ 0,13 USD; video Omni Flash ≈ 0,07 USD/segundo en 720p (un clip de 8 s ≈ 0,60 USD).
+
+> **¿Por qué no Pomelli directamente?** Pomelli (Google Labs) no tiene API: solo se usa desde su web, así que ningún agente puede manejarlo. Este agente usa los mismos modelos de Google en los que se basa Pomelli (Nano Banana y Gemini) y replica su flujo: ADN de marca → campañas → imágenes y videos. Igual puedes usar Pomelli a mano y poner lo que generes en `media/` para que el agente lo publique o lo use en anuncios.
+
+### 4. Crear el agente (una sola vez)
 ```bash
 python -m agente_marketing.configurar
 ```
@@ -80,7 +93,9 @@ Crea el agente y su entorno en Anthropic y guarda los IDs en `.agent_ids.json`. 
 3. Pídele cosas como:
    - *"Analiza cómo vienen mis publicaciones y anuncios y dime qué mejorar."*
    - *"Arma un calendario de contenido para las próximas 2 semanas y guárdalo."*
-   - *"Haz un Reel de 15 segundos con las fotos del producto y publícalo con un buen copy."*
+   - *"Analiza mi tienda https://mitienda.com y arma el ADN de marca."*
+   - *"Crea 6 imágenes para el feed con el producto en escenas de verano, en formato 4:5."*
+   - *"Haz un Reel de 15 segundos con clips de IA del producto y publícalo con un buen copy."*
    - *"Crea una campaña de ventas para Argentina, mujeres 25-45, con 10 USD/día y 3 variantes de anuncio."*
    - *"Responde los comentarios de mi último post."*
 
@@ -104,7 +119,8 @@ agente_marketing/
   prompts.py      instrucciones del estratega de marketing
   tools.py        herramientas (definiciones, aprobaciones, topes, registro)
   meta_api.py     cliente de la Graph API / Marketing API de Meta
-  media.py        creación de videos con ffmpeg
+  creativos.py    imágenes y videos con IA (Google Gemini) y ADN de marca
+  media.py        creación y edición de videos con ffmpeg
 media/            tus fotos, videos y música
 salidas/          videos y documentos generados
 ```
@@ -115,4 +131,6 @@ salidas/          videos y documentos generados
 - Las publicaciones programadas en Facebook deben estar entre 10 minutos y 30 días en el futuro.
 - Meta cambia sus métricas y versiones de API con frecuencia. Si alguna métrica deja de existir, el agente recibe el error y prueba alternativas; puedes cambiar `META_GRAPH_VERSION` en `.env`.
 - Los anuncios pasan por la revisión de Meta antes de mostrarse.
-- El agente no genera imágenes con IA: usa las fotos que pongas en `media/` (puede escribirte briefs para un diseñador o para Canva).
+- Las imágenes y videos con IA llevan la marca de agua invisible SynthID de Google, y Meta puede etiquetarlos como "Información de IA". Para que lo que se muestra sea fiel al producto, el agente parte siempre de fotos reales.
+- Revisa cada imagen o video en `salidas/` antes de aprobar la publicación.
+- Usa solo música con derechos de uso (por ejemplo, la biblioteca de audio de YouTube o Pixabay Music).
