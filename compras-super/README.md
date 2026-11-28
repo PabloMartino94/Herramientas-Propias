@@ -52,6 +52,20 @@ En la página publicada en claude.ai, el botón **Comparar** guarda la lista en 
 y dispara una tarea de Claude ("Compras Super: comparar precios") que corre este script y deja el resultado;
 la página lo muestra solo, en 1–3 minutos. El navegador no puede consultar las webs de los súper directamente.
 
+## Armar el carrito en la web del súper
+
+Después de **Comparar**, cada súper tiene un botón **🛒 Carrito** (y "Armar carrito en …" para el más barato).
+La app arma links `…/checkout/cart/add?sku=…&qty=…&seller=…&sc=…` con los productos que encontró: al abrirlos,
+el carrito queda cargado en la web del súper y ahí iniciás sesión, revisás y pagás.
+
+| Súper | Cómo funciona |
+|---|---|
+| ModoMarket | Un link con todo. |
+| Carrefour | Un link por cantidad (todo lo ×1, todo lo ×2…): si en un link van cantidades distintas, la web las mezcla. Se abren en orden y se suman al mismo carrito. |
+| Vea | Su web ignora ese link: la app muestra la lista con el link de cada producto para agregarlo a mano. |
+
+Los productos por kg se cargan en el tamaño de porción de cada web (unitMultiplier), así que puede quedar un poco más o menos.
+
 ## Correrlo
 
 No necesita build. Cualquier servidor estático sirve:

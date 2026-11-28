@@ -210,6 +210,16 @@ table.cmp td.na { color: var(--muted); }
 .finder-row.known { border-top: 0; background: var(--accent-soft); padding: .5rem .6rem; border-radius: 10px; }
 #finderOut { margin-top: .6rem; }
 .iname small.note { color: var(--text); }
+.store-total .cart-btn { display: flex; margin: .3rem 0 0 auto; font-weight: 400; }
+.btn.big { width: 100%; justify-content: center; padding: .8rem; font-size: 1rem; margin: .4rem 0 .6rem; }
+.steps { display: grid; gap: .45rem; margin: .5rem 0 .8rem; }
+.steps .step { justify-content: center; }
+.steps .step.done { color: var(--muted); border-style: dashed; }
+.cart-manual { display: grid; gap: .1rem; margin: .3rem 0 .8rem; max-height: 40vh; overflow-y: auto; }
+.cart-manual a { color: var(--text); text-decoration: none; padding: .45rem .2rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.cart-manual a:hover { color: var(--accent); }
+.cart-detail ul { margin: .4rem 0; padding-left: 1.2rem; font-size: .88rem; }
+#cartDialog p { margin: .4rem 0; }
 details.card summary { cursor: pointer; display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
 details.card summary .hint { margin: 0; }
 .preview-row input[type="text"], .preview-row input[type="number"] { width: 100%; padding: .35rem .45rem; font-size: .88rem; }

@@ -321,3 +321,29 @@ test('dos compras separadas por meses no inventan un ritmo', () => {
   assert.equal(E.intervalStats(E.findItem(s, 'pan de hamburguesa')), null);
   assert.equal(E.reviewItems(s, T0 + 320 * DAY).length, 1, 'igual se ofrece en el repaso');
 });
+
+test('arma el link del carrito con lo encontrado en la comparación', () => {
+  const result = {
+    stores: {
+      carrefour: { id: 'carrefour', name: 'Carrefour', base: 'https://www.carrefour.com.ar', cart: true },
+      vea: { id: 'vea', name: 'Vea', base: 'https://www.vea.com.ar', cart: false },
+    },
+    items: {
+      a: { name: 'Fideos', prices: { carrefour: { sku: '17904', seller: '1', sc: '1', cartQty: 2, product: 'Fideos coditos Lucchetti', subtotal: 3698 }, vea: { sku: '40184', sc: '34', cartQty: 2, link: 'https://www.vea.com.ar/x/p' } } },
+      b: { name: 'Carne picada', prices: { carrefour: { sku: '57088', seller: '1', sc: '1', cartQty: 1, subtotal: 13490 } } },
+      c: { name: 'Yerba', prices: {} },
+    },
+  };
+  const c = E.cartFor(result, 'carrefour');
+  assert.deepEqual(c.urls.map((u) => u.url), ['https://www.carrefour.com.ar/checkout/cart/add?sku=17904&qty=2&seller=1&sc=1&sku=57088&qty=1&seller=1&sc=1']);
+  assert.deepEqual(c.missing, ['Yerba']);
+  result.stores.carrefour.cartSplit = true;
+  assert.deepEqual(E.cartFor(result, 'carrefour').urls.map((u) => u.url), [
+    'https://www.carrefour.com.ar/checkout/cart/add?sku=57088&qty=1&seller=1&sc=1',
+    'https://www.carrefour.com.ar/checkout/cart/add?sku=17904&qty=2&seller=1&sc=1',
+  ], 'un link por cantidad, de menor a mayor');
+  const v = E.cartFor(result, 'vea');
+  assert.equal(v.urls.length, 0, 'Vea no acepta el link');
+  assert.equal(v.items[0].link, 'https://www.vea.com.ar/x/p');
+  assert.deepEqual(E.cartFor(result, 'carrefour', ['a']).items.map((x) => x.name), ['Fideos']);
+});

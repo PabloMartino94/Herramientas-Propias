@@ -306,7 +306,8 @@
         return `<div class="store-total ${s === best ? 'best' : ''}">
           <div><b>${esc(s.name)}</b>${s === best ? ' <span class="badge">más barato</span>' : ''}
             <span class="why">${s.found} de ${total} productos${s.missing.length ? ' · no encontré: ' + esc(s.missing.join(', ')) : ''}</span></div>
-          <div class="amount">${money(s.commonTotal)}${s !== best && diff > 0 ? `<small>+${money(diff)}</small>` : ''}</div>
+          <div class="amount">${money(s.commonTotal)}${s !== best && diff > 0 ? `<small>+${money(diff)}</small>` : ''}
+            <button type="button" class="btn small cart-btn" data-act="cart" data-id="${esc(s.id)}">🛒 Carrito</button></div>
         </div>`;
       }).join('');
       const detail = resIds.map((id) => {
@@ -326,7 +327,7 @@
         ${rows}
         <p class="hint">Comprando cada cosa donde está más barata: <b>${money(r.mixedTotal)}</b> (en varios pedidos).</p>
         <div class="actions wrap">
-          ${best && best.id !== state.currentStore ? `<button class="btn primary small" data-act="use-store" data-id="${esc(best.id)}">Comprar en ${esc(best.name)}</button>` : ''}
+          ${best ? `<button class="btn primary small" data-act="cart" data-id="${esc(best.id)}">🛒 Armar carrito en ${esc(best.name)}</button>` : ''}
           ${stale ? '<button class="btn small" data-act="recompare">Comparar de nuevo</button>' : ''}
           <button class="btn small" data-act="toggle-detail">${compareOpen ? 'Ocultar detalle' : 'Ver producto por producto'}</button>
         </div>
@@ -339,6 +340,56 @@
     el.innerHTML = html;
   }
 
+  // ---------- armar el carrito en la web del súper ----------
+  function openCart(storeId) {
+    const r = state.lastCompare;
+    if (!r || !r.items) return;
+    // Solo lo que sigue en la lista; lo agregado después de comparar va como "faltan".
+    const listIds = state.list.map((l) => l.itemId);
+    const ids = listIds.filter((id) => r.items[id]);
+    const notCompared = listIds.filter((id) => !r.items[id]).map((id) => state.items[id] && state.items[id].name).filter(Boolean);
+    const c = E.cartFor(r, storeId, ids.length ? ids : undefined);
+    if (!c) return;
+    state.currentStore = storeId;
+    save();
+    const name = esc(c.store.name);
+    const store = storeById(storeId);
+    let html = `<p class="hint">${c.items.length} productos · aprox. ${money(c.total)}. El total final lo ves en la web, con las promos del día y el envío.</p>`;
+    if (c.urls.length === 1) {
+      html += `<a class="btn primary big" href="${esc(c.urls[0].url)}" target="_blank" rel="noopener" data-step="0">🛒 Abrir el carrito en ${name}</a>`;
+    } else if (c.urls.length > 1) {
+      html += `<p>${name} necesita <b>${c.urls.length} pasos</b>: tocá el primero, volvé acá y seguí con el siguiente. Todo se suma al mismo carrito; en el último paso ya lo ves completo.</p>
+        <div class="steps">${c.urls.map((u, i) => `<a class="btn ${i === 0 ? 'primary' : ''} step" href="${esc(u.url)}" target="_blank" rel="noopener" data-step="${i}">
+          Paso ${i + 1}: ${u.count} ${u.count === 1 ? 'producto' : 'productos'} ×${u.qty}</a>`).join('')}</div>`;
+    } else {
+      html += `<p class="warn-text">${name} no deja armar el carrito desde otra página. Tocá cada producto para abrirlo y agregalo desde ahí:</p>
+        <div class="cart-manual">${c.items.map((x) => `<a href="${esc(x.link)}" target="_blank" rel="noopener"><b>${fmtQty(x.qty)} ×</b> ${esc(x.product)}</a>`).join('')}</div>`;
+    }
+    const missing = [...c.missing, ...notCompared];
+    if (missing.length) {
+      html += `<p class="hint"><b>No están en el carrito</b> (no los encontré en ${name}${notCompared.length ? ' o los agregaste después de comparar' : ''}). Buscalos a mano:</p>
+        <div class="cart-manual">${missing.map((n) => `<a href="${esc(E.searchUrl(store, { name: n.replace(/\s*\([^)]*\)/g, '') }) || '#')}" target="_blank" rel="noopener">🔍 ${esc(n)}</a>`).join('')}</div>`;
+    }
+    if (c.urls.length) {
+      html += `<details class="cart-detail"><summary>Ver qué va en el carrito</summary>
+        <ul>${c.items.map((x) => `<li>${fmtQty(x.qty)} × ${esc(x.product)}</li>`).join('')}</ul></details>
+        <p class="hint">Abrilo en el mismo navegador donde entrás a ${name}. Si ya tenías cosas en el carrito, se suman. Los productos por kg se cargan en el tamaño de porción de la web (puede quedar un poco más o menos).</p>`;
+    }
+    $('#cartTitle').textContent = `Carrito en ${c.store.name}`;
+    $('#cartBody').innerHTML = html;
+    $('#cartDialog').showModal();
+  }
+  // Marca los pasos ya abiertos y resalta el siguiente.
+  $('#cartBody').addEventListener('click', (e) => {
+    const a = e.target.closest('a.step');
+    if (!a) return;
+    a.classList.add('done');
+    a.classList.remove('primary');
+    if (!a.textContent.includes('✓')) a.textContent = '✓ ' + a.textContent.trim();
+    const next = $('#cartBody').querySelector(`a.step[data-step="${+a.dataset.step + 1}"]`);
+    if (next) next.classList.add('primary');
+  });
+
   $('#btnCompare').addEventListener('click', startCompare);
   $('#compareWrap').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
@@ -346,6 +397,7 @@
     if (b.dataset.act === 'toggle-detail') { compareOpen = !compareOpen; renderCompare(); }
     if (b.dataset.act === 'recompare') startCompare();
     if (b.dataset.act === 'use-store') { state.currentStore = b.dataset.id; commit(); toast(`Súper elegido: ${storeName(b.dataset.id)}`); }
+    if (b.dataset.act === 'cart') openCart(b.dataset.id);
   });
   setInterval(() => { if (comparePending) renderCompare(); }, 30000);
 

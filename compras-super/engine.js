@@ -835,6 +835,39 @@
     };
   }
 
+  // Link que arma el carrito en la web del súper con lo encontrado en la última comparación.
+  // Devuelve { urls (vacío si el súper no lo permite), items: [{name, product, qty, link}], missing: [nombres] }.
+  // Si el súper mezcla cantidades distintas en un mismo link (cartSplit), arma un link por cantidad:
+  // se abren uno tras otro y se van sumando al mismo carrito.
+  function cartFor(result, storeId, itemIds) {
+    const store = result && result.stores && result.stores[storeId];
+    if (!store) return null;
+    const ids = itemIds || Object.keys(result.items || {});
+    const items = [];
+    const missing = [];
+    for (const id of ids) {
+      const it = result.items[id];
+      if (!it) continue;
+      const p = it.prices && it.prices[storeId];
+      if (!p || !p.sku) { missing.push(it.name); continue; }
+      items.push({ id, name: it.name, product: p.product, qty: p.cartQty || p.buyQty || 1, link: p.link, sku: p.sku, seller: p.seller || '1', sc: p.sc || '1', subtotal: p.subtotal });
+    }
+    const urls = [];
+    if (store.cart !== false && store.base && items.length) {
+      const groups = new Map();
+      for (const x of items) {
+        const key = store.cartSplit ? x.qty : 'all';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(x);
+      }
+      for (const [, g] of [...groups].sort((a, b) => (a[0] === 'all' ? 0 : a[0] - b[0]))) {
+        const qs = g.map((x) => `sku=${encodeURIComponent(x.sku)}&qty=${x.qty}&seller=${encodeURIComponent(x.seller)}&sc=${encodeURIComponent(x.sc)}`).join('&');
+        urls.push({ url: `${store.base}/checkout/cart/add?${qs}`, count: g.length, qty: store.cartSplit ? g[0].qty : null });
+      }
+    }
+    return { urls, store, items, missing, total: items.reduce((a, x) => a + (x.subtotal || 0), 0) };
+  }
+
   function searchUrl(store, item) {
     if (!store || !store.searchUrl) return null;
     return store.searchUrl.split('{q}').join(encodeURIComponent(item.name));
@@ -847,7 +880,7 @@
     addToList, removeFromList, typicalQty,
     intervalStats, predictions, dismissSuggestion, reviewItems, hideFromReview,
     comboSuggestions, priceInfo, estimatePrice, estimateTotal,
-    recordTrip, checkout, applyImport, lastTripItems, parseReceipt, parseOrderMeta, cleanName, addAlias, bestMatches, listAsText, groupList, searchUrl, comparisonRequest,
+    recordTrip, checkout, applyImport, lastTripItems, parseReceipt, parseOrderMeta, cleanName, addAlias, bestMatches, listAsText, groupList, searchUrl, comparisonRequest, cartFor,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

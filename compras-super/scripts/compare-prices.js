@@ -19,9 +19,11 @@
 const fs = require('fs');
 
 const DEFAULT_STORES = [
-  { id: 'vea', name: 'Vea', base: 'https://www.vea.com.ar' },
-  { id: 'modomarket', name: 'ModoMarket', base: 'https://www.modomarket.com' },
-  { id: 'carrefour', name: 'Carrefour', base: 'https://www.carrefour.com.ar' },
+  // cart: la web acepta /checkout/cart/add?sku=… para armar el carrito (Vea no: su web nueva lo ignora).
+  { id: 'vea', name: 'Vea', base: 'https://www.vea.com.ar', cart: false },
+  { id: 'modomarket', name: 'ModoMarket', base: 'https://www.modomarket.com', cart: true },
+  // cartSplit: la web mezcla las cantidades si en un mismo link van cantidades distintas → un link por cantidad.
+  { id: 'carrefour', name: 'Carrefour', base: 'https://www.carrefour.com.ar', cart: true, cartSplit: true },
 ];
 
 const NOISE = new Set(['con', 'sin', 'para', 'por', 'del', 'las', 'los', 'sabor', 'gr', 'grs', 'kg', 'ml', 'lt', 'lts', 'cc', 'un', 'unid', 'de', 'la', 'el', 'en', 'original', 'clasico', 'clasica', 'botella', 'doypack', 'repuesto', 'pack', 'granel', 'fresca', 'fresco', 'mate', 'x', 'sobre', 'sobres', 'sob', 'uni', 'unidades', 'tubo', 'pote', 'bolsa', 'brik', 'lata']);
@@ -192,10 +194,14 @@ function offerOf(p) {
       if (o.Price > 0 && (o.AvailableQuantity > 0 || byKg)) {
         const teasers = [...(o.Teasers || []), ...(o.PromotionTeasers || [])]
           .map((t) => t.Name || t.name).filter(Boolean);
+        const sc = (String(s.addToCartLink || '').match(/[?&]sc=(\d+)/) || [])[1] || '1';
         return {
           price: o.Price,
           listPrice: o.ListPrice > o.Price && o.ListPrice < o.Price * 3 ? o.ListPrice : null,
           byKg,
+          // Para armar el carrito: código del producto, vendedor, canal de venta y tamaño de cada unidad
+          // (en productos por kg, 1 unidad del carrito = unitMultiplier kg).
+          sku: String(it.itemId), seller: String(s.sellerId || '1'), sc, mult: it.unitMultiplier > 0 ? it.unitMultiplier : 1,
           promos: [...new Set(teasers)].map(parsePromo).filter(Boolean),
         };
       }
@@ -293,7 +299,7 @@ async function compare(request) {
   const found = await pool(tasks, 6);
 
   const result = { at: new Date().toISOString(), stores: {}, items: {} };
-  for (const s of stores) result.stores[s.id] = { id: s.id, name: s.name, total: 0, found: 0, missing: [] };
+  for (const s of stores) result.stores[s.id] = { id: s.id, name: s.name, base: s.base, cart: s.cart !== false, cartSplit: !!s.cartSplit, total: 0, found: 0, missing: [] };
   for (const it of items) result.items[it.id] = { name: it.name, qty: it.qty || 1, unit: it.unit || 'u', prices: {} };
   for (const [sid, iid, hit] of found) {
     const item = result.items[iid];
@@ -305,8 +311,10 @@ async function compare(request) {
     const qty = item.unit === 'kg' ? item.qty : Math.max(1, Math.ceil(want / per));
     const { subtotal: raw, applied } = applyPromos(hit.offer.price, qty, hit.offer.promos);
     const subtotal = Math.round(raw * 100) / 100;
+    const cartQty = item.unit === 'kg' && hit.offer.byKg ? Math.max(1, Math.round(item.qty / hit.offer.mult)) : qty;
     item.prices[sid] = {
       product: hit.name, link: hit.link, price: hit.offer.price, buyQty: qty, subtotal,
+      sku: hit.offer.sku, seller: hit.offer.seller, sc: hit.offer.sc, cartQty,
       listPrice: hit.offer.listPrice, promoApplied: applied,
       promos: hit.offer.promos.map((p) => p.label), match: hit.match, byKg: hit.offer.byKg,
     };
